@@ -63,32 +63,43 @@ function renderSettingsAll() {
   $('customName').value = s.custom?.name || '';
   $('customUrl').value = s.custom?.baseUrl || '';
   $('customModels').value = s.custom?.models || '';
-  for (const k of ['chatgpt', 'openai', 'gemini']) $(`extra-${k}`).value = s.extraModels?.[k] || '';
+  for (const k of ['chatgpt', 'openai', 'agy', 'gemini']) $(`extra-${k}`).value = s.extraModels?.[k] || '';
 }
 
 // ---------- accounts ----------
 
 function renderSettingsAccounts() {
-  for (const p of ['sub', 'chatgpt']) {
+  const NAMES = { sub: 'Claude', chatgpt: 'ChatGPT', agy: 'Gemini' };
+  const HINTS = {
+    sub: 'Uses your Claude Pro or Max plan through Claude Code.',
+    chatgpt: 'Uses your ChatGPT Plus or Pro plan through OpenAI Codex.',
+    agy: 'Uses your Google AI Pro or Ultra plan through Google\'s Antigravity CLI (agy), which you install from antigravity.google. Sign-in opens in your normal browser. A Gemini API key (under API keys) works too.',
+  };
+  for (const p of ['sub', 'chatgpt', 'agy']) {
     const box = $(`acct-${p}`);
     const st = state.conn.logins[p] || {};
     const signing = state.signingIn === p;
     const err = state.signInError[p];
     const plan = st.plan ? ` · ${st.plan[0].toUpperCase()}${st.plan.slice(1)} plan` : '';
-    const statusText = signing ? 'Finish signing in in the sign-in window…' : st.signedIn ? `Signed in${plan}` : err || 'Not signed in';
+    const missing = !st.signedIn && st.missing;
+    const statusText = signing ? (p === 'agy' ? 'Finish signing in in your browser…' : 'Finish signing in in the sign-in window…')
+      : st.signedIn ? `Signed in${plan}` : err || missing || 'Not signed in';
     box.innerHTML = `
-      <div class="title-line">${avatarSvg(PROVIDER_META[p].av)}${p === 'sub' ? 'Claude' : 'ChatGPT'}
+      <div class="title-line">${avatarSvg(PROVIDER_META[p].av)}${NAMES[p]}${p === 'agy' ? ' <span class="hint">subscription</span>' : ''}
         <span class="st ${st.signedIn ? 'good' : err ? 'bad' : ''}">${esc(statusText)}</span></div>
-      <p class="hint">${p === 'sub' ? 'Uses your Claude Pro or Max plan through Claude Code.' : 'Uses your ChatGPT Plus or Pro plan through OpenAI Codex.'}</p>
+      <p class="hint">${esc(HINTS[p])}</p>
       <div class="line">
-        ${st.signedIn ? '<button class="btn" data-a="out">Sign out</button>' : `<button class="btn primary" data-a="in"${signing ? ' disabled' : ''}>Sign in</button>`}
-        ${signing ? '<button class="btn" data-a="browser">Use my browser instead</button><button class="btn" data-a="cancel">Cancel</button>' : ''}
+        ${st.signedIn ? '<button class="btn" data-a="out">Sign out</button>'
+          : missing ? `<button class="btn primary" data-a="install"${state.installingAgy ? ' disabled' : ''}>${state.installingAgy ? 'Installing…' : 'Install Antigravity CLI'}</button>`
+          : `<button class="btn primary" data-a="in"${signing ? ' disabled' : ''}>Sign in</button>`}
+        ${signing ? `${p === 'agy' ? '' : '<button class="btn" data-a="browser">Use my browser instead</button>'}<button class="btn" data-a="cancel">Cancel</button>` : ''}
       </div>`;
     box.querySelector('[data-a="in"]')?.addEventListener('click', () => startSignIn(p));
+    box.querySelector('[data-a="install"]')?.addEventListener('click', () => installAgy());
     box.querySelector('[data-a="browser"]')?.addEventListener('click', () => api.signInWithBrowser());
     box.querySelector('[data-a="cancel"]')?.addEventListener('click', () => api.cancelSignIn());
     box.querySelector('[data-a="out"]')?.addEventListener('click', async () => {
-      const r = await confirmBox({ title: `Sign out of ${p === 'sub' ? 'Claude' : 'ChatGPT'}?`, text: 'This also signs out the command-line tool on this PC.', yes: 'Sign out' });
+      const r = await confirmBox({ title: `Sign out of ${NAMES[p]}?`, text: 'This also signs out the command-line tool on this PC.', yes: 'Sign out' });
       if (!r.ok) return;
       state.conn.logins[p] = await api.signOut(p);
       renderSettingsAccounts();
@@ -163,7 +174,7 @@ $('customSave').addEventListener('click', async () => {
 });
 
 $('extraSave').addEventListener('click', async () => {
-  const extraModels = Object.fromEntries(['chatgpt', 'openai', 'gemini'].map(k => [k, $(`extra-${k}`).value.trim()]));
+  const extraModels = Object.fromEntries(['chatgpt', 'openai', 'agy', 'gemini'].map(k => [k, $(`extra-${k}`).value.trim()]));
   await api.setSettings({ extraModels });
   state.settings.extraModels = extraModels;
   setStatus($('extraStatus'), 'Saved', 'good');
@@ -636,14 +647,17 @@ async function loadPhone(status) {
   $('phoneOn').checked = s.enabled;
   $('phoneBox').hidden = !s.enabled;
   if (document.activeElement !== $('phonePort')) $('phonePort').value = s.port;
+  if (document.activeElement !== $('phoneWeb')) $('phoneWeb').value = s.webUrl || '';
+  $('phoneTunnelPort').textContent = s.port;
   const codes = $('phoneCodes');
   codes.innerHTML = '';
   if (s.enabled && !s.running) codes.appendChild(el(`<p class="hint">${esc(s.error || 'Starting…')}</p>`));
   else if (s.running && !s.urls.length) codes.appendChild(el('<p class="hint">This PC isn\'t connected to a network right now.</p>'));
   for (const u of s.urls) {
     // the QR code is made by Hatch itself (lib/remote.mjs)
-    const card = el(`<div class="phone-code"><div class="qr">${u.qr}</div><b>${u.kind === 'tailscale' ? 'Anywhere (Tailscale)' : 'Home network'}</b><span class="addr"></span><button class="btn">Copy link</button></div>`);
-    card.querySelector('.addr').textContent = `${u.address}:${s.port}`;
+    const label = { web: 'Anywhere (your web address)', tailscale: 'Anywhere (Tailscale)' }[u.kind] || 'Home network';
+    const card = el(`<div class="phone-code"><div class="qr">${u.qr}</div><b>${label}</b><span class="addr"></span><button class="btn">Copy link</button></div>`);
+    card.querySelector('.addr').textContent = u.kind === 'web' ? u.address : `${u.address}:${s.port}`;
     card.querySelector('.btn').addEventListener('click', async () => {
       try { await navigator.clipboard.writeText(u.url); setStatus($('phoneStatus'), 'Link copied. Only send it to yourself: it includes the key.', 'good'); } catch {}
     });
@@ -654,6 +668,10 @@ async function loadPhone(status) {
 
 $('phoneOn').addEventListener('change', async () => loadPhone(await api.setPhone({ enabled: $('phoneOn').checked })));
 $('phonePort').addEventListener('change', async () => loadPhone(await api.setPhone({ port: Number($('phonePort').value) })));
+$('phoneWeb').addEventListener('change', async () => {
+  try { loadPhone(await api.setPhone({ webUrl: $('phoneWeb').value })); }
+  catch (err) { setStatus($('phoneStatus'), cleanErr(err), 'bad'); }
+});
 $('phoneReset').addEventListener('click', async () => {
   const r = await confirmBox({ title: 'Disconnect all phones?', text: 'Hatch makes a new code. Phones that were connected have to scan it again.', yes: 'Disconnect', danger: true });
   if (r.ok) loadPhone(await api.resetPhoneKey());

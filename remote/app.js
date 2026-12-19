@@ -46,7 +46,7 @@ function modelName(value) {
   if (known) return known.label.replace(/ Default$/, '');
   const [p, ...rest] = String(value || 'sub:').split(':');
   const m = rest.join(':').replace(/:latest$/, '');
-  const names = { sub: 'Claude', api: 'Claude API', chatgpt: 'ChatGPT', openai: 'OpenAI', gemini: 'Gemini', openrouter: 'OpenRouter', custom: 'Custom', local: 'Local' };
+  const names = { sub: 'Claude', api: 'Claude API', chatgpt: 'ChatGPT', openai: 'OpenAI', agy: 'Gemini', gemini: 'Gemini', openrouter: 'OpenRouter', custom: 'Custom', local: 'Local' };
   return `${names[p] || p}${m ? ` ${m}` : ''}`;
 }
 
@@ -234,6 +234,7 @@ function describe(it) {
       return [running ? `${p.agent || 'A helper'} is working on` : `Asked ${p.agent || 'a helper'}`, firstLine(p.task), it.result || p.task];
     case 'mcp__hatch__wait_for_helpers': case 'hatch: wait_for_helpers': return [running ? 'Waiting for helpers' : 'Helpers reported', '', it.result];
     case 'HelperReport': return [`${p.agent || 'Helper'} finished`, firstLine(p.task), it.result];
+    case 'TeamProposal': return [{ pending: 'Wants to make a team', done: 'Made a team', denied: 'Declined team' }[it.status] || 'Team', p.name, (p.helpers || []).map(h => `${h.name}: ${h.role || ''}`).join('\n')];
     case 'SkillProposal': return [{ pending: 'Wants to save a skill', done: 'Saved skill', denied: 'Declined skill' }[it.status] || 'Skill', p.name, `${p.description || ''}\n\n${p.body || ''}`];
     case 'mcp__hatch__propose_skill': case 'hatch: propose_skill': return ['Proposed a skill', p.name, it.result];
     default: return [it.name, '', it.result || ''];

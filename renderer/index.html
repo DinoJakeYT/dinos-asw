@@ -100,10 +100,7 @@
             <p class="hint">Sign in to use the plans you already pay for. Sign-in opens inside Hatch.</p>
             <div class="card-set" id="acct-sub"></div>
             <div class="card-set" id="acct-chatgpt"></div>
-            <div class="card-set">
-              <div class="title-line"><span data-av="gemini"></span>Gemini</div>
-              <p class="hint">Google retired signing in to Gemini's command-line tool with a personal Google account, so Gemini runs on a Gemini API key. Get a free one at aistudio.google.com, then add it under API keys.</p>
-            </div>
+            <div class="card-set" id="acct-agy"></div>
           </div>
 
           <div class="pane" data-pane="keys">
@@ -124,6 +121,7 @@
               <p class="hint">Add model IDs to the menu (comma separated). Leave empty to use each service's default.</p>
               <label class="field">ChatGPT sign-in<input type="text" id="extra-chatgpt" placeholder="e.g. gpt-5.1-codex"></label>
               <label class="field">OpenAI API key<input type="text" id="extra-openai"></label>
+              <label class="field">Gemini subscription<input type="text" id="extra-agy" placeholder="e.g. a slug from: agy models"></label>
               <label class="field">Gemini API key<input type="text" id="extra-gemini" placeholder="e.g. gemini-2.5-pro"></label>
               <div class="line"><button class="btn primary" id="extraSave">Save</button><span class="status-text" id="extraStatus"></span></div>
             </div>
@@ -223,7 +221,7 @@
               <div id="phoneBox" class="phone-box" hidden>
                 <div id="phoneCodes" class="phone-codes"></div>
                 <ol class="hint phone-steps">
-                  <li>Connect your phone to the same Wi-Fi as this PC.</li>
+                  <li>Connect your phone to the same Wi-Fi as this PC (not needed for the "Anywhere" codes).</li>
                   <li>Scan the code with your phone's camera and open the link.</li>
                   <li>Optional: use "Add to Home Screen" in the phone's browser to get a Hatch app icon.</li>
                 </ol>
@@ -236,7 +234,9 @@
             </div>
             <div class="card-set">
               <div class="title-line">Away from home</div>
-              <p class="hint">Install <a href="https://tailscale.com/download">Tailscale</a> (free) on this PC and on your phone, and sign in to both with the same account. A second code then shows up here that works from anywhere, privately and encrypted. Hatch is never put on the open internet.</p>
+              <p class="hint">Install <a href="https://tailscale.com/download">Tailscale</a> (free) on this PC and on your phone, and sign in to both with the same account. A second code then shows up here that works from anywhere, privately and encrypted.</p>
+              <p class="hint">Or use your own web address: point a tunnel to <code>http://localhost:<span id="phoneTunnelPort">7820</span></code> on this PC (in Cloudflare: Zero Trust &gt; Networks &gt; Tunnels &gt; your tunnel &gt; Public hostnames), then type the address here. Put Cloudflare Access in front of it so only you can even reach the page.</p>
+              <label class="field">Your web address<input type="text" id="phoneWeb" placeholder="https://hatch.example.com" spellcheck="false"></label>
             </div>
             <p class="hint">Anyone with this code can use Hatch on this PC, so don't share it or show it in videos. If one gets out, press "Disconnect all phones" for a new code. The first time you turn this on, Windows asks whether Hatch may use the network: allow it on private networks.</p>
           </div>

@@ -51,6 +51,34 @@ if (process.env.HATCH_SKILLS === '1') {
   });
 }
 
+if (process.env.HATCH_CREATE_TEAM === '1') {
+  TOOLS.push({
+    name: 'create_team',
+    description: 'Set up a team for this chat, only when the user asks for one: you become the lead and hand work to helper AIs. The user approves it in the chat; this returns right away.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'A short name for the team' },
+        helpers: {
+          type: 'array',
+          description: 'One to six helpers',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'The helper\'s name, like "Coder"' },
+              model: { type: 'string', description: 'One of the model values listed in your instructions, exactly' },
+              role: { type: 'string', description: 'What this helper does' },
+            },
+            required: ['name', 'model', 'role'],
+          },
+        },
+      },
+      required: ['name', 'helpers'],
+    },
+    annotations: together,
+  });
+}
+
 const send = msg => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
 
 // node's own http client: no time limit, since a helper can work for a long time

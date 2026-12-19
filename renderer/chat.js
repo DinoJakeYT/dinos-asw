@@ -85,6 +85,19 @@ function describeTool(it) {
           ['When to use it', inp.description], ['Instructions', inp.body], ['Result', it.status === 'pending' ? '' : it.result],
         ],
       };
+    case 'TeamProposal':            // an AI wants to make a team for this chat; the user decides
+      return {
+        icon: ICON.team, target: inp.name,
+        verb: { pending: 'Wants to make a team', done: 'Made a team', denied: 'Declined team' }[it.status] || 'Team',
+        sections: [
+          ['Lead', shortModel(inp.lead)],
+          ['Helpers', (inp.helpers || []).map(h => `${h.name} (${shortModel(h.model)})${h.role ? `: ${h.role}` : ''}`).join('\n')],
+          ['Result', it.status === 'pending' ? '' : it.result],
+        ],
+      };
+    case 'mcp__hatch__create_team':
+    case 'hatch: create_team':
+      return { icon: ICON.team, verb: 'Proposed a team', target: inp.name, sections: [['Result', it.result]] };
     case 'mcp__hatch__propose_skill':
     case 'hatch: propose_skill':
       return { icon: ICON.spark, verb: 'Proposed a skill', target: inp.name, sections: [['Result', it.result]] };
@@ -129,7 +142,8 @@ function cardImage(it, d) {
 
 function toolCard(it, wasOpen, index) {
   const d = describeTool(it);
-  const proposal = it.name === 'SkillProposal' && it.status === 'pending';   // waits for the user's yes or no
+  const teamProposal = it.name === 'TeamProposal' && it.status === 'pending';
+  const proposal = (it.name === 'SkillProposal' || teamProposal) && it.status === 'pending';   // waits for the user's yes or no
   if ((it.name === 'Bash' || it.name === 'PowerShell') && /preview\.mjs/i.test(it.input?.command || '')) {
     d.icon = ICON.eye;
     d.verb = it.status === 'running' ? 'Taking a screenshot' : 'Previewed';
@@ -143,7 +157,7 @@ function toolCard(it, wasOpen, index) {
   if (pending || proposal) status = '';
   else if (it.status === 'running') status = '<span class="status"><span class="spinner"></span></span>';
   else if (it.status === 'done') status = `<span class="status ok">${svg(ICON.ok)}</span>`;
-  else if (it.status === 'stopped' || (it.status === 'denied' && it.name === 'SkillProposal')) status = `<span class="status">${svg(ICON.stop)}</span>`;
+  else if (it.status === 'stopped' || (it.status === 'denied' && (it.name === 'SkillProposal' || it.name === 'TeamProposal'))) status = `<span class="status">${svg(ICON.stop)}</span>`;
   else status = `<span class="status err">${svg(ICON.err)}</span>`;
 
   const openBtn = d.file && it.status === 'done' && it.name !== 'Read' ? `<button class="open" data-open="${esc(d.file)}">Open</button>` : '';
@@ -164,7 +178,7 @@ function toolCard(it, wasOpen, index) {
     body += '<ul class="todos">' + d.todos.map(t =>
       `<li class="${esc(t.status)}">${t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '◐' : '☐'}<span>${esc(t.content)}</span></li>`).join('') + '</ul>';
   }
-  if (it.status === 'denied' && it.name !== 'SkillProposal') body += '<div class="label">Not allowed</div>';
+  if (it.status === 'denied' && it.name !== 'SkillProposal' && it.name !== 'TeamProposal') body += '<div class="label">Not allowed</div>';
 
   const what = { Bash: 'run this command', PowerShell: 'run this command', Write: 'create this file', Edit: 'edit this file', Open: 'open this file' }[it.name]
     || `use ${esc(it.name)}`;
@@ -174,6 +188,11 @@ function toolCard(it, wasOpen, index) {
       <button class="allow" data-perm="allow" data-req="${esc(it.perm.reqId)}">Allow</button>
       <button data-perm="always" data-req="${esc(it.perm.reqId)}">Always allow</button>
       <button data-perm="deny" data-req="${esc(it.perm.reqId)}">Deny</button>
+    </div>` : teamProposal ? `
+    <div class="ask">
+      <span class="q">Make this a team chat, with ${esc(providerName(splitModel(it.input.lead).provider))} leading?</span>
+      <button class="allow" data-team="approve" data-idx="${index}">Create team</button>
+      <button data-team="decline" data-idx="${index}">Decline</button>
     </div>` : proposal ? `
     <div class="ask">
       <span class="q">Save this as a skill every AI can use?</span>
@@ -209,6 +228,8 @@ els.messages.addEventListener('click', e => {
   if (shot) return void api.openPath(shot.dataset.full);
   const perm = t.closest('[data-perm]');
   if (perm) return void api.respondPermission(perm.dataset.req, perm.dataset.perm);
+  const team = t.closest('[data-team]');
+  if (team) return void decideTeam(Number(team.dataset.idx), team.dataset.team);
   const skill = t.closest('[data-skill]');
   if (skill) return void decideSkill(Number(skill.dataset.idx), skill.dataset.skill);
   const undo = t.closest('[data-undo]');
@@ -453,11 +474,22 @@ function updateBanner() {
   let text = '', btn = '', btn2 = '', action = '', action2 = '', limit = false;
 
   if (state.signingIn === provider) {
-    text = `<strong>Finish signing in to ${esc(name)}</strong> in the sign-in window.`;
-    btn = 'Use my browser instead'; action = 'browser';
-    btn2 = 'Cancel'; action2 = 'cancel';
+    if (provider === 'agy') {
+      text = `<strong>Finish signing in to ${esc(name)}</strong> in your browser.`;
+      btn = 'Cancel'; action = 'cancel';
+    } else {
+      text = `<strong>Finish signing in to ${esc(name)}</strong> in the sign-in window.`;
+      btn = 'Use my browser instead'; action = 'browser';
+      btn2 = 'Cancel'; action2 = 'cancel';
+    }
+  } else if (reason === 'signin' && provider === 'agy' && state.conn.logins.agy?.missing) {
+    text = state.installingAgy ? '<strong>Installing the Antigravity CLI…</strong> This takes a minute.'
+      : `<strong>Gemini needs Google's Antigravity CLI (agy).</strong> Hatch can install it for you from antigravity.google.`;
+    if (!state.installingAgy) { btn = 'Install'; action = 'install'; }
+    const err = state.signInError.agy;
+    if (err) text += `<br><span class="err-text">${esc(err)}</span>`;
   } else if (reason === 'signin') {
-    text = `<strong>Sign in to ${esc(name)}</strong> to use your ${provider === 'sub' ? 'Claude Pro/Max' : 'ChatGPT'} plan. Or pick another AI from the menu at the top.`;
+    text = `<strong>Sign in to ${esc(name)}</strong> to use your ${{ sub: 'Claude Pro/Max', agy: 'Google AI Pro/Ultra' }[provider] || 'ChatGPT'} plan. Or pick another AI from the menu at the top.`;
     btn = 'Sign in'; action = 'signin';
     const err = state.signInError[provider];
     if (err) text += `<br><span class="err-text">${esc(err)}</span>`;
@@ -492,11 +524,26 @@ function updateBanner() {
 function onBannerAction(action) {
   const { provider } = splitModel(currentModel());
   if (action === 'signin') startSignIn(provider);
+  else if (action === 'install') installAgy();
   else if (action === 'browser') api.signInWithBrowser();
   else if (action === 'cancel') api.cancelSignIn();
   else if (action === 'keys') openSettings('keys');
   else if (action === 'local') openSettings('local');
   else if (action === 'picker') openPicker();
+}
+
+async function installAgy() {
+  state.installingAgy = true;
+  delete state.signInError.agy;
+  updateBanner();
+  renderSettingsAccounts?.();
+  const r = await api.installAgy();
+  state.installingAgy = false;
+  if (r.status) state.conn.logins.agy = r.status;
+  if (!r.ok) state.signInError.agy = r.message;
+  updateBanner();
+  renderSettingsAccounts?.();
+  renderHeader?.();
 }
 
 function startSignIn(provider) {
@@ -561,6 +608,11 @@ async function sendMessage() {
 }
 
 // ---------- skills an AI proposes ----------
+
+async function decideTeam(index, action) {
+  const r = await api.decideTeam(state.chatId, index, action);
+  if (r.error) confirmBox({ title: 'Couldn\'t make the team', text: r.error, yes: 'OK' });
+}
 
 async function decideSkill(index, action) {
   const it = state.chat.items[index];
@@ -704,5 +756,12 @@ api.onChatEvent(ev => {
   } else if (ev.kind === 'permission') {
     state.chat.permission = ev.permission;
     renderHeader();
+  } else if (ev.kind === 'team') {
+    // an AI's team was approved: it joins the list, and this chat uses it with the AI as lead
+    state.settings.teams = [...(state.settings.teams || []).filter(t => t.id !== ev.team.id), ev.team];
+    state.chat.team = ev.team.id;
+    state.chat.model = ev.model;
+    renderHeader();
+    refreshList();
   }
 });

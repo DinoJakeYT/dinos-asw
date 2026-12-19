@@ -26,9 +26,11 @@ import * as remote from './lib/remote.mjs';
 import * as claudeEngine from './engines/claude.mjs';
 import * as codexEngine from './engines/codex.mjs';
 import * as geminiEngine from './engines/gemini.mjs';
+import * as agyEngine from './engines/agy.mjs';
 import * as localEngine from './engines/local.mjs';
 
-const ENGINES = { claude: claudeEngine, codex: codexEngine, gemini: geminiEngine, local: localEngine };
+const ENGINES = { claude: claudeEngine, codex: codexEngine, gemini: geminiEngine, agy: agyEngine, local: localEngine };
+const NO_HATCH_TOOLS = ['gemini'];   // the Gemini CLI can't be given Hatch's own tools (delegate, propose_skill, create_team)
 const MAX_RESULT_CHARS = 8000;
 
 // The installed app's id must match its installer's shortcuts for notifications: keep it the same as
@@ -236,7 +238,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   const key = helper ? `team:${helper.name}:${sessionKey(provider)}` : sessionKey(provider);
   const history = helper || chat.sessions[key] ? '' : carryOver(chat);
   const label = helper ? { agent: helper.name, agentModel: helper.model } : team ? { agent: 'Lead', agentModel: team.lead } : null;
-  const leads = team && engineName !== 'gemini';   // Gemini can't be given the delegate tool
+  const leads = team && !NO_HATCH_TOOLS.includes(engineName);   // Gemini can't be given the delegate tool
   const start = chat.items.length;
   const who = label?.agent || '';                  // whose line this is in the activity bar
   const activityNow = status => setActivity(chat.id, who, helper ? helper.model : chat.model, status);
@@ -292,7 +294,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   // report, since it would only compete with its helpers for the GPU.
   const background = provider !== 'local';
   const parent = { abort, overnight: !!session?.overnight, background };
-  const canPropose = !helper && engineName !== 'gemini';   // Gemini can't be given Hatch's tools
+  const canPropose = !helper && !NO_HATCH_TOOLS.includes(engineName);   // Gemini can't be given Hatch's tools
+  const readyModels = canPropose && engineName !== 'local' ? (await phoneModels()).filter(m => !m.team) : [];
   const ctx = {
     chat, provider, model,
     overnight: !!session?.overnight,
@@ -301,7 +304,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     permission: PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission,
     text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}` : `${aside}${text}`,
     instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
-      + (canPropose ? skills.proposeNote(engineName) : ''),
+      + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : ''),
     // where the local engine keeps its conversation and plan
     store: helper ? ((chat.helperState ||= {})[helper.name] ||= {}) : chat,
     // leads can hand work to their helpers
@@ -327,6 +330,26 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       const id = skills.skillId(name);
       addItem({ type: 'tool', id: `skill-${Date.now()}`, name: 'SkillProposal', status: 'pending', input: { name: id, description: desc, body, replaces: skills.exists(id) } });
       return { ok: true, text: `Sent the skill "${id}" to the user for approval (it shows in the chat). Carry on with your work; don't wait for the answer.` };
+    } : null,
+    // the lead (never a helper) can set up a team for this chat when the user asks; the user approves it in the chat
+    createTeam: readyModels.length ? ({ name, helpers }) => {
+      const list = Array.isArray(helpers) ? helpers.slice(0, 6) : [];
+      const teamName = String(name || '').trim().replace(/["<>]/g, '').slice(0, 40) || 'Team';
+      if (!list.length) return { ok: false, text: 'A team needs at least one helper: a name, a model from the list, and a role.' };
+      if (chat.items.some(i => i.name === 'TeamProposal' && i.status === 'pending')) return { ok: false, text: 'A team proposal is already waiting for the user. Wait for their answer.' };
+      const ok = new Set(readyModels.map(m => m.value));
+      const seen = new Set();
+      const out = [];
+      for (const [i, h] of list.entries()) {
+        const model = String(h?.model || '').trim();
+        if (!ok.has(model)) return { ok: false, text: `"${model}" isn't a model Hatch can use right now. Pick helper models from the list in your instructions.` };
+        let n = String(h.name || '').trim().replace(/["<>]/g, '') || `Helper ${i + 1}`;
+        while (seen.has(n.toLowerCase())) n += ' 2';
+        seen.add(n.toLowerCase());
+        out.push({ name: n, model, role: String(h.role || '').trim().slice(0, 200) });
+      }
+      addItem({ type: 'tool', id: `team-${Date.now()}`, name: 'TeamProposal', status: 'pending', input: { name: teamName, lead: chat.model, helpers: out } });
+      return { ok: true, text: `Sent the team "${teamName}" to the user for approval (it shows in the chat). Don't start delegating yet: once they approve, this chat becomes a team chat with you as the lead, and your next turn has the delegate tool.` };
     } : null,
     sessionId: chat.sessions[key] || null,
     abort,
@@ -820,10 +843,14 @@ async function ollamaModels() {
   }
 }
 
-const loginCache = { sub: null, chatgpt: null };
+const loginCache = { sub: null, chatgpt: null, agy: null };
+
+async function refreshLogins() {
+  [loginCache.sub, loginCache.chatgpt, loginCache.agy] = await Promise.all(['sub', 'chatgpt', 'agy'].map(p => signin.status(p)));
+}
 
 ipcMain.handle('connections:get', async (_e, { refresh = false } = {}) => {
-  if (refresh || !loginCache.sub) [loginCache.sub, loginCache.chatgpt] = await Promise.all([signin.status('sub'), signin.status('chatgpt')]);
+  if (refresh || !loginCache.sub) await refreshLogins();
   return {
     logins: loginCache,
     keys: Object.fromEntries(['anthropic', 'openai', 'gemini', 'openrouter', 'custom'].map(k => [k, keyHint(k)])),
@@ -837,6 +864,11 @@ ipcMain.handle('auth:signin', (_e, provider) => {
     loginCache[provider] = await signin.status(provider);
     send('auth:event', { ...ev, status: loginCache[provider] });
   });
+});
+ipcMain.handle('agy:install', async () => {
+  const r = await signin.installAgy();
+  loginCache.agy = await signin.status('agy');
+  return { ...r, status: loginCache.agy };
 });
 ipcMain.handle('auth:browser', () => signin.openInBrowser());
 ipcMain.handle('auth:cancel', () => signin.cancel());
@@ -934,6 +966,27 @@ function decideSkill(chatId, index, decision, edited) {
   }
 }
 ipcMain.handle('skills:open', () => shell.openPath(skills.SKILLS_DIR));
+
+// An AI's team proposal in a chat: approve it (this chat becomes a team chat, the AI leads) or decline it.
+ipcMain.handle('teams:decide', (_e, chatId, index, decision) => {
+  const chat = loadChat(chatId);
+  const it = chat?.items[index];
+  if (it?.name !== 'TeamProposal' || it.status !== 'pending') return { error: 'That proposal was already decided.' };
+  if (decision === 'decline') {
+    patchItem(chat, index, { status: 'denied', result: 'You declined this team.' });
+    noteForAI(chat, `The user declined your proposed team "${it.input.name}". Carry on by yourself.`);
+    return { ok: true };
+  }
+  const team = { id: crypto.randomUUID(), name: it.input.name, lead: it.input.lead, helpers: it.input.helpers };
+  (settings.teams ||= []).push(team);
+  saveSettings();
+  chat.team = team.id;
+  chat.model = team.lead;
+  patchItem(chat, index, { status: 'done', result: `Team "${team.name}" created. This chat now uses it, with the lead AI handing work to ${team.helpers.map(h => h.name).join(', ')}.` });
+  noteForAI(chat, `The user approved your team "${team.name}". This chat is now a team chat and you are the lead: you have the delegate tool and your helpers are ${team.helpers.map(h => h.name).join(', ')}. Carry on with what the user asked, handing the hands-on work to them.`);
+  emit(chat.id, { kind: 'team', team, model: team.lead });
+  return { ok: true, team };
+});
 
 ipcMain.handle('libs:status', () => ({ raylib: libs.raylib() }));
 ipcMain.handle('libs:installRaylib', async () => {
@@ -1037,12 +1090,13 @@ const CLAUDE_CHOICES = [['', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'],
 
 // What a new chat on the phone can use: teams, then every AI that's ready.
 async function phoneModels() {
-  if (!loginCache.sub) [loginCache.sub, loginCache.chatgpt] = await Promise.all([signin.status('sub'), signin.status('chatgpt')]);
+  if (!loginCache.sub) await refreshLogins();
   const out = (settings.teams || []).map(t => ({ value: t.lead, team: t.id, label: `Team: ${t.name}` }));
   if (loginCache.sub?.signedIn) out.push(...CLAUDE_CHOICES.map(([m, l]) => ({ value: `sub:${m}`, label: `Claude ${l}` })));
   if (keyHint('anthropic')) out.push(...CLAUDE_CHOICES.slice(1).map(([m, l]) => ({ value: `api:${m}`, label: `Claude API ${l}` })));
   if (loginCache.chatgpt?.signedIn) out.push({ value: 'chatgpt:', label: 'ChatGPT' });
   if (keyHint('openai')) out.push({ value: 'openai:', label: 'OpenAI' });
+  if (loginCache.agy?.signedIn) out.push({ value: 'agy:', label: 'Gemini (subscription)' });
   if (keyHint('gemini') && NODE_EXE) out.push({ value: 'gemini:', label: 'Gemini' });
   if (keyHint('openrouter')) out.push(...(settings.favorites?.openrouter || []).map(id => ({ value: `openrouter:${id}`, label: `OpenRouter ${id}` })));
   for (const m of (await ollamaModels()).models) if (m.tools) out.push({ value: `local:${m.name}`, label: `Local ${m.name.replace(/:latest$/, '')}` });

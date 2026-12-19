@@ -166,12 +166,13 @@ const PROVIDER_META = {
   api: { name: 'Claude', sub: 'API key', av: 'claude', engine: 'claude', key: 'anthropic' },
   chatgpt: { name: 'ChatGPT', sub: 'Sign-in', av: 'chatgpt', engine: 'codex' },
   openai: { name: 'OpenAI', sub: 'API key', av: 'chatgpt', engine: 'codex', key: 'openai' },
+  agy: { name: 'Gemini', sub: 'Subscription', av: 'gemini', engine: 'agy' },
   gemini: { name: 'Gemini', sub: 'API key', av: 'gemini', engine: 'gemini', key: 'gemini' },
   openrouter: { name: 'OpenRouter', sub: 'API key', av: 'openrouter', engine: 'claude', key: 'openrouter' },
   custom: { name: 'Custom', sub: 'API', av: 'custom', engine: 'claude', key: 'custom' },
   local: { name: 'Local', sub: 'Ollama', av: 'local', engine: 'local' },
 };
-const PROVIDER_ORDER = ['sub', 'api', 'chatgpt', 'openai', 'gemini', 'openrouter', 'custom', 'local'];
+const PROVIDER_ORDER = ['sub', 'api', 'chatgpt', 'openai', 'agy', 'gemini', 'openrouter', 'custom', 'local'];
 const CLAUDE_MODELS = [['', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
 
 function splitModel(value) {
@@ -222,6 +223,7 @@ function notReadyReason(provider) {
   switch (provider) {
     case 'sub': return c.logins.sub?.signedIn ? '' : 'signin';
     case 'chatgpt': return c.logins.chatgpt?.signedIn ? '' : 'signin';
+    case 'agy': return c.logins.agy?.signedIn ? '' : 'signin';
     case 'gemini': return !c.nodeOk ? 'node' : c.keys.gemini ? '' : 'key';
     case 'custom': return state.settings.custom?.baseUrl ? '' : 'key';
     case 'local': return c.ollama.ok ? '' : 'ollama';

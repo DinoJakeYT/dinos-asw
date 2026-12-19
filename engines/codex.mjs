@@ -19,7 +19,7 @@ const STATUS = { in_progress: 'running', completed: 'done', failed: 'error' };
 export async function run(ctx) {
   const { chat, provider, model, permission } = ctx;
   // leads get Hatch's own tools (delegate, propose_skill) from a small MCP server
-  const hatch = ctx.team || ctx.proposeSkill ? await codexServer(ctx) : null;
+  const hatch = ctx.team || ctx.proposeSkill || ctx.createTeam ? await codexServer(ctx) : null;
   const codex = new Codex({
     codexPathOverride: CODEX_EXE,
     apiKey: provider === 'openai' ? getKey('openai') || undefined : undefined,
@@ -65,7 +65,7 @@ function itemStatus(it) {
     case 'file_change': return 'Changing files';
     case 'agent_message': return 'Writing a reply';
     case 'web_search': return 'Looking on the web';
-    case 'mcp_tool_call': return it.tool === 'delegate' ? `Handing a task to ${it.arguments?.agent || 'a helper'}` : it.tool === 'wait_for_helpers' ? 'Waiting for helpers' : it.tool === 'propose_skill' ? 'Proposing a skill' : `Using ${it.tool}`;
+    case 'mcp_tool_call': return it.tool === 'delegate' ? `Handing a task to ${it.arguments?.agent || 'a helper'}` : it.tool === 'wait_for_helpers' ? 'Waiting for helpers' : it.tool === 'propose_skill' ? 'Proposing a skill' : it.tool === 'create_team' ? 'Proposing a team' : `Using ${it.tool}`;
     case 'todo_list': return 'Planning';
     default: return 'Thinking';
   }

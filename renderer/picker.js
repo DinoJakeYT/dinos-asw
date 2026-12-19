@@ -9,6 +9,7 @@ function modelsFor(provider) {
     case 'api': return CLAUDE_MODELS.slice(1).map(([m, t]) => ({ value: `api:${m}`, label: t }));
     case 'chatgpt':
     case 'openai':
+    case 'agy':
     case 'gemini':
       return [{ value: `${provider}:`, label: 'Default' }, ...extra(provider).map(m => ({ value: `${provider}:${m}`, label: m }))];
     case 'openrouter':

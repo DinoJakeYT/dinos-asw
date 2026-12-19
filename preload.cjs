@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('hatch', {
   signInWithBrowser: () => invoke('auth:browser'),
   cancelSignIn: () => invoke('auth:cancel'),
   signOut: provider => invoke('auth:signout', provider),
+  installAgy: () => invoke('agy:install'),
   setKey: (name, value) => invoke('keys:set', name, value),
   openRouterModels: () => invoke('openrouter:models'),
 
@@ -48,6 +49,7 @@ contextBridge.exposeInMainWorld('hatch', {
   removeSkill: name => invoke('skills:remove', name),
   getSkill: name => invoke('skills:get', name),
   saveSkill: data => invoke('skills:save', data),
+  decideTeam: (chatId, index, decision) => invoke('teams:decide', chatId, index, decision),
   decideSkill: (chatId, index, decision, edited) => invoke('skills:decide', chatId, index, decision, edited),
   openSkills: () => invoke('skills:open'),
   libsStatus: () => invoke('libs:status'),

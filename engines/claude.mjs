@@ -30,13 +30,13 @@ function providerEnv(provider, model) {
 }
 
 const SDK_MODE = { ask: 'default', edits: 'acceptEdits', always: 'acceptEdits', full: 'bypassPermissions', readonly: 'default' };
-const HATCH_TOOLS = ['mcp__hatch__delegate', 'mcp__hatch__wait_for_helpers', 'mcp__hatch__propose_skill'];
+const HATCH_TOOLS = ['mcp__hatch__delegate', 'mcp__hatch__wait_for_helpers', 'mcp__hatch__propose_skill', 'mcp__hatch__create_team'];
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 
 // Hatch's own tools for Claude. Team leads hand tasks to helper AIs: in the background (cloud leads)
 // delegate returns at once and wait_for_helpers collects the reports; otherwise delegate waits for
 // the report. Any lead can propose a new skill, which the user approves in the chat.
-function hatchServer({ team, proposeSkill }) {
+function hatchServer({ team, proposeSkill, createTeam }) {
   const reply = r => ({ content: [{ type: 'text', text: r.text }], isError: !r.ok });
   // Claude Code only runs several calls of a tool at once when it's marked read-only. These change
   // no files themselves; each helper's own file changes go through its own permission checks.
@@ -73,6 +73,22 @@ function hatchServer({ team, proposeSkill }) {
       together,
     ));
   }
+  if (createTeam) {
+    tools.push(tool(
+      'create_team',
+      'Set up a team for this chat, only when the user asks for one: you become the lead and hand work to helper AIs. The user approves it in the chat; this returns right away.',
+      {
+        name: z.string().describe('A short name for the team'),
+        helpers: z.array(z.object({
+          name: z.string().describe('The helper\'s name, like "Coder"'),
+          model: z.string().describe('One of the model values listed in your instructions, exactly'),
+          role: z.string().describe('What this helper does'),
+        })).describe('One to six helpers'),
+      },
+      async args => reply(createTeam(args)),
+      together,
+    ));
+  }
   return createSdkMcpServer({ name: 'hatch', version: '1.0.0', alwaysLoad: true, timeout: 4 * 3600e3, tools });
 }
 
@@ -84,6 +100,7 @@ function toolStatus(name, input) {
   if (/delegate$/.test(name)) return input?.agent ? `Handing a task to ${input.agent}` : 'Handing out a task';
   if (/wait_for_helpers$/.test(name)) return 'Waiting for helpers';
   if (/propose_skill$/.test(name)) return 'Proposing a skill';
+  if (/create_team$/.test(name)) return 'Proposing a team';
   switch (name) {
     case 'Write': return input?.file_path ? `Writing ${fileName(input.file_path)}` : 'Writing a file';
     case 'Edit': case 'MultiEdit': return input?.file_path ? `Editing ${fileName(input.file_path)}` : 'Editing a file';
@@ -166,7 +183,7 @@ export async function run(ctx) {
     },
   };
   if (fs.existsSync(CLAUDE_EXE)) options.pathToClaudeCodeExecutable = CLAUDE_EXE;
-  if (ctx.team || ctx.proposeSkill) options.mcpServers = { hatch: hatchServer(ctx) };   // canUseTool always allows these
+  if (ctx.team || ctx.proposeSkill || ctx.createTeam) options.mcpServers = { hatch: hatchServer(ctx) };   // canUseTool always allows these
   // messages the user sends while Claude works reach it right after its next step, without stopping it
   if (ctx.takeMessages) {
     options.hooks = {
