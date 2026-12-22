@@ -9,6 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dinos-smoke-'));
+// started from a script, Electron has no app version of its own, which the updater needs
+const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+app.getVersion = () => version;
 app.setPath('appData', TMP);
 app.setPath('userData', path.join(TMP, 'Dinos ASW'));
 app.setPath('documents', TMP);
