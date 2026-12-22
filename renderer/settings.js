@@ -681,6 +681,7 @@ $('teamNew').addEventListener('click', () => {
 async function loadPhone(status) {
   const s = status || await api.phoneStatus();
   $('phoneOn').checked = s.enabled;
+  $('phoneHome').checked = s.homeNetwork;
   $('phoneBox').hidden = !s.enabled;
   if (document.activeElement !== $('phonePort')) $('phonePort').value = s.port;
   if (document.activeElement !== $('phoneWeb')) $('phoneWeb').value = s.webUrl || '';
@@ -688,7 +689,10 @@ async function loadPhone(status) {
   const codes = $('phoneCodes');
   codes.innerHTML = '';
   if (s.enabled && !s.running) codes.appendChild(el(`<p class="hint">${esc(s.error || 'Starting…')}</p>`));
-  else if (s.running && !s.urls.length) codes.appendChild(el('<p class="hint">This PC isn\'t connected to a network right now.</p>'));
+  else if (s.running && !s.urls.length) {
+    codes.appendChild(el(`<p class="hint">${s.homeNetwork ? 'This PC isn\'t connected to a network right now.' : 'No code to show yet. Set up Tailscale or your own https address (below), or allow your home network.'}</p>`));
+  }
+  if (/^http:/i.test(s.webUrl || '')) codes.appendChild(el('<p class="hint">Your web address starts with http://, which isn\'t encrypted, so it gets no code. Change it to https://.</p>'));
   for (const u of s.urls) {
     // the QR code is made by Dinos ASW itself (lib/remote.mjs)
     const label = { web: 'Anywhere (your web address)', tailscale: 'Anywhere (Tailscale)' }[u.kind] || 'Home network';
@@ -703,6 +707,7 @@ async function loadPhone(status) {
 }
 
 $('phoneOn').addEventListener('change', async () => loadPhone(await api.setPhone({ enabled: $('phoneOn').checked })));
+$('phoneHome').addEventListener('change', async () => loadPhone(await api.setPhone({ homeNetwork: $('phoneHome').checked })));
 $('phonePort').addEventListener('change', async () => loadPhone(await api.setPhone({ port: Number($('phonePort').value) })));
 $('phoneWeb').addEventListener('change', async () => {
   try { loadPhone(await api.setPhone({ webUrl: $('phoneWeb').value })); }

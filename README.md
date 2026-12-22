@@ -15,7 +15,7 @@ Formerly Hatch. A Windows and Linux desktop app where AIs build things for you. 
 - **Undo.** Dinos ASW saves the project before every message, so one click puts the files back.
 - **Play.** Run the program or page the AI just built from the top bar.
 - **Send messages while it works.** They reach the AI at its next step without stopping it.
-- **Use it from your phone.** Scan a QR code and your phone's browser shows your chats live. You can start chats, send messages, approve steps, stop and undo, over your home network, or from anywhere with Tailscale or your own web address (a Cloudflare Tunnel, for example).
+- **Use it from your phone.** Scan a QR code and your phone's browser shows your chats live. You can start chats, send messages, approve steps, stop and undo, from anywhere with Tailscale or your own https address (a Cloudflare Tunnel, for example). Your home network works too once you allow it in Settings > Phone; it isn't encrypted. Phones can't use Full access.
 - **Overnight work.** Let a local model keep building and improving a project for hours, with checkpoints after every working build and a report in the morning.
 - **Skills.** Import skills (SKILL.md) from GitHub or a folder, write your own, or approve the ones an AI proposes. Every AI gets them.
 - **Usage tracking.** Plan limits and API costs per AI, with optional monthly budgets.
@@ -55,6 +55,8 @@ cd dinos-asw
 npm install
 npm start
 ```
+
+`npm test` runs the tests.
 
 Your chats, settings and keys live in `%APPDATA%\Dinos ASW`, and projects in `Documents\Dinos ASW Projects` (on Linux, `~/.config/Dinos ASW`). If you used Hatch, its data is moved over the first time you start Dinos ASW, and an existing `Documents\Hatch Projects` folder stays in use. API keys are encrypted with your system's own protection (Electron safeStorage).
 

@@ -50,8 +50,11 @@ function modelName(value) {
   return `${names[p] || names[p.split('_')[0]] || p}${m ? ` ${m}` : ''}`;
 }
 
+// what an AI writes can't restyle or cover the app, or ask for input
+const MD_CLEAN = { ALLOW_DATA_ATTR: false, FORBID_ATTR: ['style', 'class', 'id'], FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select'] };
+
 function md(text) {
-  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }));
+  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), MD_CLEAN);
 }
 DOMPurify.addHook('afterSanitizeAttributes', n => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener'; } });
 
@@ -107,7 +110,7 @@ function connect() {
 function setConn(on) {
   for (const id of ['conn', 'conn2']) {
     $(id).classList.toggle('on', on);
-    $(id).title = on ? 'Connected to your PC' : 'Not connected: is Dinos ASW open and the PC on the same network?';
+    $(id).title = on ? 'Connected to your PC' : 'Not connected: is Dinos ASW open, and can this phone reach the PC?';
   }
 }
 
@@ -172,7 +175,7 @@ function openNew() {
   try { last = localStorage.getItem('hatchModel') || ''; } catch {}
   const i = state.models.findIndex(m => `${m.team || ''}|${m.value}` === last);
   sel.value = String(i >= 0 ? i : 0);
-  $('permSel').value = state.defaultPermission;
+  $('permSel').value = state.defaultPermission === 'full' ? 'always' : state.defaultPermission;   // phones can't use full access
   $('messages').innerHTML = '';
   $('messages').append(el('div', 'empty', state.models.length ? 'What should we hatch? Pick an AI above, then type below.' : 'No AI is ready on your PC yet: set one up in Dinos ASW first.'));
   renderActivity();
@@ -425,7 +428,8 @@ async function sendNow() {
     const r = await api('send', { text, model: m.value, team: m.team || null, permission: $('permSel').value });
     if (r.chatId) location.hash = `#/chat/${encodeURIComponent(r.chatId)}`;
   } else {
-    await api('send', { chatId: state.chatId, text });
+    const r = await api('send', { chatId: state.chatId, text });
+    if (r.error) { $('input').value = text; autosize(); updateComposer(); }   // not sent: keep what was typed
   }
 }
 

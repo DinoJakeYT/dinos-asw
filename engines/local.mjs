@@ -19,6 +19,8 @@ import * as guides from '../lib/guides.mjs';
 import * as preview from '../lib/preview.mjs';
 import * as vision from '../lib/vision.mjs';
 import * as skills from '../lib/skills.mjs';
+import { shellQuote, outputName } from '../lib/shell.mjs';
+import { isLoopbackUrl } from '../lib/local-url.mjs';
 
 const fwdSlash = p => p.replace(/\\/g, '/');
 
@@ -35,16 +37,25 @@ const COMMAND_TIMEOUT = 180000;
 const TAGS = ['plan', 'file', 'edit', 'run', 'read', 'list', 'open', 'remember', 'preview', 'template', 'skill', 'delegate', 'newskill'];
 const NO_CARD = ['plan', 'newskill'];   // these show up their own way (the plan list, a skill proposal)
 const CODE_EXT = /\.(c|cc|cpp|cxx|h|hpp|py|js|mjs|cjs|ts|cs|java|go|rs)$/i;
-const CHECK_CMD = /(^|[\s;&|(])(cl|g\+\+|gcc|clang\+\+|clang|cmake|msbuild|python|py|node|dotnet|javac|cargo|go|tsc|make|ninja)(\.exe)?(\s|$)/i;
+const CHECK_CMD = /(^|[\s;&|(])(cl|g\+\+|gcc|clang\+\+|clang|cmake|msbuild|python3?|py|node|dotnet|javac|cargo|go|tsc|make|ninja)(\.exe)?(\s|$)/i;
 const RUNNABLE = /\.(exe|bat|cmd|ps1|vbs|msi|com|scr)$/i;
 // running the program itself (not building it): may wait for input or never end, so it gets a short leash
-const PROGRAM_RUN = /(^|[;&|]\s*)(\.\/|start\s)|\.exe(\s|$)|(^|[;&|]\s*)(python|py)\s+(?!-m\s+(pip|py_compile))\S+\.py|(^|[;&|]\s*)node\s+(?!--check)\S+\.m?js/i;
+const PROGRAM_RUN = /(^|[;&|]\s*)(\.\/|start\s)|\.exe(\s|$)|(^|[;&|]\s*)(python3?|py)\s+(?!-m\s+(pip|py_compile))\S+\.py|(^|[;&|]\s*)node\s+(?!--check)\S+\.m?js/i;
 const PROGRAM_TIMEOUT = 8000;
 
 const BASH = ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find(p => fs.existsSync(p));
 const SHELL = process.platform !== 'win32' ? { exe: 'bash', args: c => ['-c', c], name: 'bash' }
   : BASH ? { exe: BASH, args: c => ['-c', c], name: 'bash (Git Bash on Windows)' }
   : { exe: 'powershell.exe', args: c => ['-NoProfile', '-Command', c], name: 'PowerShell on Windows' };
+// file names in the commands Dinos ASW writes itself
+const quote = name => shellQuote(name, SHELL.exe === 'powershell.exe' ? 'powershell' : 'posix');
+const EXE = process.platform === 'win32' ? '.exe' : '';
+
+// the guides say "python": use the name this PC really has
+function forThisPython(text) {
+  const py = toolchain.pythonCommand();
+  return py ? text.replace(/\bpython(?= (-m\b|main\.py))/g, py) : text;
+}
 
 function systemPrompt(cwd, instructions, chosenGuides, { canPropose = false } = {}) {
   return `You are Dinos ASW, an assistant that builds things on the user's ${process.platform === 'win32' ? 'Windows' : 'Linux'} computer. You create files and run commands yourself by writing action tags. Never just show code and tell the user to save it.
@@ -62,7 +73,7 @@ the COMPLETE file content
 </file>                          create or replace a file
 <edit path="src/game.js"><find>exact existing text</find><replace>new text</replace></edit>
 <run>command</run>               run a command; you get its output back
-<run timeout="5">./game.exe</run>  start a program for 5 seconds to check it runs
+<run timeout="5">./game${EXE}</run>  start a program for 5 seconds to check it runs
 <read path="src/game.js"/>       get a file's content back
 <list path="."/>                 get the list of files back
 <open path="index.html"/>        open a file for the user (a web page in their browser, a game .exe)
@@ -90,21 +101,21 @@ Assistant: On it!
 #include <iostream>
 int main() { std::cout << "Hello!" << std::endl; return 0; }
 </file>
-<run>${toolchain.cppBuildCommand(['main.cpp'], 'hello.exe', {}) || 'g++ main.cpp -o hello.exe'}</run>
+<run>${toolchain.cppBuildCommand(['main.cpp'], `hello${EXE}`, {}) || `g++ main.cpp -o hello${EXE}`}</run>
 (Dinos ASW shows you the build output, then you continue:)
-<run>./hello.exe</run>
+<run>./hello${EXE}</run>
 (it printed Hello!)
 <plan>
 - [x] Write main.cpp
 - [x] Build and test it
 </plan>
-Done! Run hello.exe to see it.
+Done! Run hello${EXE} to see it.
 
 ${toolchain.summary()}
 
 ${skillList()}
 
-${chosenGuides.map(g => g.text).join('\n\n')}
+${chosenGuides.map(g => forThisPython(g.text)).join('\n\n')}
 
 ${instructions}`;
 }
@@ -540,14 +551,16 @@ export async function verifyProject(cwd, signal) {
   const cpp = sourceFiles(cwd, /\.(cpp|cc|cxx)$/i);
   if (cpp.length) {
     const text = cpp.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
-    const exe = fs.readdirSync(cwd).filter(f => /\.exe$/i.test(f))
-      .sort((a, b) => fs.statSync(path.join(cwd, b)).mtimeMs - fs.statSync(path.join(cwd, a)).mtimeMs)[0] || 'game.exe';
-    const cmd = toolchain.cppBuildCommand(cpp.map(f => path.relative(cwd, f).replace(/\\/g, '/')), exe, toolchain.cppNeeds(text));
+    const built = process.platform === 'win32' && fs.readdirSync(cwd).filter(f => /\.exe$/i.test(f))
+      .sort((a, b) => fs.statSync(path.join(cwd, b)).mtimeMs - fs.statSync(path.join(cwd, a)).mtimeMs)[0];
+    const exe = outputName(cwd, built || 'game.exe');
+    const cmd = toolchain.cppBuildCommand(cpp.map(f => quote(fwdSlash(path.relative(cwd, f)))), quote(exe), toolchain.cppNeeds(text));
     if (cmd) cmds.push(cmd);
   }
-  const py = sourceFiles(cwd, /\.py$/i).map(f => `"${path.relative(cwd, f)}"`);
-  if (py.length) cmds.push(`python -m py_compile ${py.join(' ')}`);
-  const js = sourceFiles(cwd, /\.(js|mjs|cjs)$/i).map(f => `node --check "${path.relative(cwd, f)}"`);
+  const python = toolchain.pythonCommand();
+  const py = sourceFiles(cwd, /\.py$/i).map(f => quote(fwdSlash(path.relative(cwd, f))));
+  if (py.length && python) cmds.push(`${python} -m py_compile ${py.join(' ')}`);
+  const js = sourceFiles(cwd, /\.(js|mjs|cjs)$/i).map(f => `node --check ${quote(fwdSlash(path.relative(cwd, f)))}`);
   if (js.length) cmds.push(js.join(' && '));
   if (!cmds.length) return null;
   for (const command of cmds) {
@@ -633,15 +646,16 @@ export async function run(ctx) {
     const cpp = sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i);
     if (cpp.length && [...turn.changedCode].some(f => /\.(cpp|cc|cxx|h|hpp)$/i.test(f))) {
       const text = cpp.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
-      const exe = /-Fe:?\s*"?([\w.-]+\.exe)/i.exec(turn.lastBuild)?.[1] || /-o\s+"?([\w.-]+?)(\.exe)?["\s]/.exec(`${turn.lastBuild} `)?.[1]?.replace(/$/, '.exe')
+      const last = /-Fe:?\s*["']?([\w.-]+\.exe)/i.exec(turn.lastBuild)?.[1] || /-o\s+(["']?)([\w.-]+?)(\.exe)?\1\s/.exec(`${turn.lastBuild} `)?.[2]?.replace(/$/, '.exe')
         || (cpp.length === 1 && !/^main\./i.test(path.basename(cpp[0])) ? path.basename(cpp[0]).replace(/\.\w+$/, '.exe') : 'game.exe');
-      const cmd = toolchain.cppBuildCommand(cpp.map(f => path.relative(chat.cwd, f).replace(/\\/g, '/')), exe, toolchain.cppNeeds(text));
+      const cmd = toolchain.cppBuildCommand(cpp.map(f => quote(fwdSlash(path.relative(chat.cwd, f)))), quote(outputName(chat.cwd, last)), toolchain.cppNeeds(text));
       if (cmd) cmds.push(cmd);
     }
     const py = [...turn.changedCode].filter(f => /\.py$/i.test(f));
-    if (py.length) cmds.push(`python -m py_compile ${py.map(f => `"${f}"`).join(' ')}`);
+    const python = toolchain.pythonCommand();
+    if (py.length && python) cmds.push(`${python} -m py_compile ${py.map(quote).join(' ')}`);
     const js = [...turn.changedCode].filter(f => /\.(js|mjs|cjs)$/i.test(f) && !f.includes('node_modules'));
-    if (js.length) cmds.push(js.map(f => `node --check "${f}"`).join(' && '));
+    if (js.length) cmds.push(js.map(f => `node --check ${quote(f)}`).join(' && '));
     if (!cmds.length) { turn.verified = true; return null; }
     activity('Checking the build');
 
@@ -815,7 +829,7 @@ export async function run(ctx) {
           if (shellOk !== asked) results.push(`(Dinos ASW ran it as: ${shellOk}. Visual C++ is already set up in your commands, and programs in this folder run as ./name.exe.)`);
           const command = fixRaylibBuild(shellOk, chat.cwd);
           if (command !== shellOk) results.push('(Dinos ASW added the build flags raylib needs to your command.)');
-          const isProgram = PROGRAM_RUN.test(command) && !CHECK_CMD.test(command.replace(/\b(python|py|node)\s+\S+\.(py|m?js)/gi, ''));
+          const isProgram = PROGRAM_RUN.test(command) && !CHECK_CMD.test(command.replace(/\b(python3?|py|node)\s+\S+\.(py|m?js)/gi, ''));
           const timeoutMs = attrs.timeout ? Math.min(180, Math.max(1, Number(attrs.timeout) || 5)) * 1000
             : isProgram ? PROGRAM_TIMEOUT : COMMAND_TIMEOUT;
           ctx.updateItem(idx, { input: { command } });
@@ -831,7 +845,7 @@ export async function run(ctx) {
           const ok = r.code === 0 || quickRun;
           const waiting = quickRun && /[:?>]\s*$/.test(r.out.split('\n').pop() || '');
           const out = quickRun
-            ? `${clipOut(r.out)}\n[${waiting ? 'It started fine and is waiting for the player to type' : `Still running after ${timeoutMs / 1000}s, so it started fine`}. Dinos ASW stopped it. Nobody can type into it from here: to test input, pipe answers in (printf '50\\n25\\n' | ./game.exe). The user plays it with <open>.]`
+            ? `${clipOut(r.out)}\n[${waiting ? 'It started fine and is waiting for the player to type' : `Still running after ${timeoutMs / 1000}s, so it started fine`}. Dinos ASW stopped it. Nobody can type into it from here: to test input, pipe answers in (printf '50\\n25\\n' | ./game${EXE}). The user plays it with <open>.]`
             : r.timedOut ? `${r.out}\n[stopped after ${timeoutMs / 1000}s]` : r.out;
           ctx.updateItem(idx, { status: ok ? 'done' : 'error', result: out.slice(0, 8000) });
           const isBuild = CHECK_CMD.test(command);
@@ -849,11 +863,12 @@ export async function run(ctx) {
           const rewrite = !ok && isBuild && turn.failStreak >= 2 ? REWRITE_HINT(turn.failStreak) : '';
           // running a program that was never built: say how to build it
           let buildHint = '';
-          const exe = /([\w.-]+\.exe)/i.exec(command)?.[1];
-          if (!ok && exe && /no such file|not found|cannot find|not recognized/i.test(out)) {
+          const ran = EXE ? /([\w.-]+\.exe)/i.exec(command)?.[1] : /(?:^|[;&|]\s*)\.\/([\w-]+(?:\.exe)?)(?=[\s;&|]|$)/i.exec(command)?.[1];
+          if (!ok && ran && /no such file|not found|cannot find|not recognized/i.test(out) && (EXE || !fs.existsSync(path.join(chat.cwd, ran)))) {
+            const exe = outputName(chat.cwd, ran);
             const cpp = sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i).map(f => path.relative(chat.cwd, f).replace(/\\/g, '/'));
             const text = cpp.map(f => { try { return fs.readFileSync(path.join(chat.cwd, f), 'utf8'); } catch { return ''; } }).join('\n');
-            const build = cpp.length && toolchain.cppBuildCommand(cpp, exe, toolchain.cppNeeds(text));
+            const build = cpp.length && toolchain.cppBuildCommand(cpp.map(quote), quote(exe), toolchain.cppNeeds(text));
             buildHint = build ? `\n${exe} hasn't been built yet. Build it first: <run>${build}</run>` : `\n${exe} hasn't been built yet.`;
           }
           results.push(`<result of="run" exit="${quickRun ? 'still running' : r.code}">\n$ ${command}\n${clipOut(out)}\n</result>${focus ? `\n${focus}` : ''}${rewrite}${buildHint}`);
@@ -895,7 +910,8 @@ export async function run(ctx) {
           const target = attrs.url || attrs.path || guess;
           if (!target) throw new Error('Say what to preview, like <preview path="game.exe"/> or <preview path="index.html"/>.');
           if (!attrs.path && !attrs.url) ctx.updateItem(idx, { input: { file_path: target } });
-          if (/\.exe$/i.test(target)) {   // previewing a program means running it
+          // previewing a program means running it, and a page on another computer can be told things in its address
+          if (/\.exe$/i.test(target) || (/^https?:\/\//i.test(target) && !isLoopbackUrl(target))) {
             const deny = await allowed('run', idx, 'Preview', { file_path: target });
             if (deny) throw new Error(deny);
           }

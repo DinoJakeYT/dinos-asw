@@ -219,9 +219,11 @@
             <div class="card-set">
               <label class="check-line"><input type="checkbox" id="phoneOn"> Let my phone connect</label>
               <div id="phoneBox" class="phone-box" hidden>
+                <label class="check-line"><input type="checkbox" id="phoneHome"> Also allow my home network (not encrypted)</label>
+                <p class="hint">Anyone on the same network could read the key, so use only on a network you trust. Tailscale and your own https address are encrypted.</p>
                 <div id="phoneCodes" class="phone-codes"></div>
                 <ol class="hint phone-steps">
-                  <li>Connect your phone to the same Wi-Fi as this PC (not needed for the "Anywhere" codes).</li>
+                  <li>For an "Anywhere" code, set up Tailscale or your web address (below). For a "Home network" code, tick the box above and put your phone on the same Wi-Fi as this PC.</li>
                   <li>Scan the code with your phone's camera and open the link.</li>
                   <li>Optional: use "Add to Home Screen" in the phone's browser to get a Dinos ASW app icon.</li>
                 </ol>
@@ -233,8 +235,8 @@
               </div>
             </div>
             <div class="card-set">
-              <div class="title-line">Away from home</div>
-              <p class="hint">Install <a href="https://tailscale.com/download">Tailscale</a> (free) on this PC and on your phone, and sign in to both with the same account. A second code then shows up here that works from anywhere, privately and encrypted.</p>
+              <div class="title-line">Encrypted connections, at home or away</div>
+              <p class="hint">Install <a href="https://tailscale.com/download">Tailscale</a> (free) on this PC and on your phone, and sign in to both with the same account. A code then shows up here that works from anywhere, privately and encrypted.</p>
               <p class="hint">Or use your own web address: point a tunnel to <code>http://localhost:<span id="phoneTunnelPort">7820</span></code> on this PC (in Cloudflare: Zero Trust &gt; Networks &gt; Tunnels &gt; your tunnel &gt; Public hostnames), then type the address here. Put Cloudflare Access in front of it so only you can even reach the page.</p>
               <label class="field">Your web address<input type="text" id="phoneWeb" placeholder="https://hatch.example.com" spellcheck="false"></label>
             </div>

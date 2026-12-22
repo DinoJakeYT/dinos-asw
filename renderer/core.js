@@ -31,8 +31,11 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// what an AI writes can't restyle or cover the app, or ask for input
+const MD_CLEAN = { ALLOW_DATA_ATTR: false, FORBID_ATTR: ['style', 'class', 'id'], FORBID_TAGS: ['style', 'form', 'button', 'textarea', 'select'] };
+
 function md(text) {
-  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }));
+  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), MD_CLEAN);
 }
 
 function baseName(p) {
