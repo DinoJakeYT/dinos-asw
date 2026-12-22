@@ -1,6 +1,6 @@
-// A tiny MCP server (stdio) that gives Codex Hatch's own tools: delegate and wait_for_helpers in team
-// chats, and propose_skill for any lead. Hatch starts it with HATCH_BRIDGE/HATCH_TOKEN (and
-// HATCH_HELPERS, HATCH_BACKGROUND, HATCH_SKILLS); each call goes back to Hatch, which answers it.
+// A tiny MCP server (stdio) that gives Codex Dinos ASW's own tools: delegate and wait_for_helpers in team
+// chats, and propose_skill for any lead. Dinos ASW starts it with HATCH_BRIDGE/HATCH_TOKEN (and
+// HATCH_HELPERS, HATCH_BACKGROUND, HATCH_SKILLS); each call goes back to Dinos ASW, which answers it.
 import http from 'node:http';
 import readline from 'node:readline';
 
@@ -37,7 +37,7 @@ if (helpers.length && background) {
 if (process.env.HATCH_SKILLS === '1') {
   TOOLS.push({
     name: 'propose_skill',
-    description: 'Propose a new reusable skill (instructions every AI in Hatch can use in later chats). The user approves or declines it in the chat; this returns right away.',
+    description: 'Propose a new reusable skill (instructions every AI in Dinos ASW can use in later chats). The user approves or declines it in the chat; this returns right away.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -79,6 +79,16 @@ if (process.env.HATCH_CREATE_TEAM === '1') {
   });
 }
 
+for (const t of JSON.parse(process.env.HATCH_PLUGIN_TOOLS || '[]')) {
+  TOOLS.push({
+    name: t.name,
+    description: t.description,
+    inputSchema: { type: 'object', properties: {}, ...t.parameters },
+    // Codex refuses tools it thinks need approval (it can't ask); Dinos ASW does the asking itself
+    annotations: t.readOnly ? together : { destructiveHint: false, openWorldHint: false },
+  });
+}
+
 const send = msg => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...msg })}\n`);
 
 // node's own http client: no time limit, since a helper can work for a long time
@@ -93,10 +103,10 @@ function call(tool, args) {
       res.setEncoding('utf8');
       res.on('data', d => { data += d; });
       res.on('end', () => {
-        try { resolve(JSON.parse(data)); } catch { resolve({ ok: false, text: `Hatch couldn't do that (${res.statusCode}).` }); }
+        try { resolve(JSON.parse(data)); } catch { resolve({ ok: false, text: `Dinos ASW couldn't do that (${res.statusCode}).` }); }
       });
     });
-    req.on('error', err => resolve({ ok: false, text: `Couldn't reach Hatch: ${err.message}` }));
+    req.on('error', err => resolve({ ok: false, text: `Couldn't reach Dinos ASW: ${err.message}` }));
     req.end(body);
   });
 }

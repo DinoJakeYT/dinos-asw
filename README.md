@@ -1,16 +1,18 @@
-# Hatch
+# Dinos ASW (Dinos Agentic Swarm Worker)
 
-A Windows desktop app where AIs build things for you. Pick Claude, ChatGPT, Gemini, OpenRouter, any OpenAI-compatible API or a local model (Ollama), describe what you want, and watch it write the files, build them and test them in the chat's own project folder.
+Formerly Hatch. A Windows and Linux desktop app where AIs build things for you. Pick Claude, ChatGPT, Gemini, OpenRouter, any OpenAI-compatible API or a local model (Ollama), describe what you want, and watch it write the files, build them and test them in the chat's own project folder.
 
-**[Download the latest version](https://github.com/DinoJakeYT/hatch-ai/releases/latest)** (Windows 10/11, 64-bit). Hatch updates itself when a new version comes out.
+**[Download the latest version](https://github.com/DinoJakeYT/dinos-asw/releases/latest)** (Windows 10/11 or Linux, 64-bit). The Windows installer and the Linux AppImage update themselves when a new version comes out.
 
 ## What it does
 
 - **Any AI, one app.** Use your Claude Pro/Max, ChatGPT or Google AI Pro/Ultra (Gemini) plan by signing in, or API keys for Claude, OpenAI, Gemini, OpenRouter and custom providers. Each chat can use a different AI, and you can switch mid-chat.
-- **Local models that actually build things.** Ollama models get Hatch's own simple tool system (create files, edit, run, read, preview), step-by-step guides for C++/3D/web/Python projects, build checks, loop detection and starter templates, so even small models finish real projects.
+- **Local models that actually build things.** Ollama models get Dinos ASW's own simple tool system (create files, edit, run, read, preview), step-by-step guides for C++/3D/web/Python projects, build checks, loop detection and starter templates, so even small models finish real projects.
 - **Teams.** A lead AI plans and checks while helper AIs do the hands-on work, at the same time if you like. For example, Claude leads while a free local model writes and builds the code, which saves your Claude usage.
+- **Several accounts.** Add a second Claude or ChatGPT subscription in Settings > Accounts; each signs in separately, shows its own limits, and they can work side by side in a team.
+- **Plugins.** Connect Dinos ASW to other applications with small JavaScript plugins: see [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Watch it work.** Chat bubbles, live cards for every file it writes and command it runs, screenshots of what it built, and a "working now" bar showing what each AI is doing.
-- **Undo.** Hatch saves the project before every message, so one click puts the files back.
+- **Undo.** Dinos ASW saves the project before every message, so one click puts the files back.
 - **Play.** Run the program or page the AI just built from the top bar.
 - **Send messages while it works.** They reach the AI at its next step without stopping it.
 - **Use it from your phone.** Scan a QR code and your phone's browser shows your chats live. You can start chats, send messages, approve steps, stop and undo, over your home network, or from anywhere with Tailscale or your own web address (a Cloudflare Tunnel, for example).
@@ -22,39 +24,50 @@ A Windows desktop app where AIs build things for you. Pick Claude, ChatGPT, Gemi
 
 ## What you need
 
-Hatch itself is all you need to chat. Depending on what you use:
+Dinos ASW itself is all you need to chat. Depending on what you use:
 
 | For | Install |
 |---|---|
-| Claude with your Pro/Max plan | Nothing: sign in from Hatch |
-| ChatGPT with your Plus/Pro plan | Nothing: sign in from Hatch |
+| Claude with your Pro/Max plan | Nothing: sign in from Dinos ASW |
+| ChatGPT with your Plus/Pro plan | Nothing: sign in from Dinos ASW |
 | Gemini | [Node.js](https://nodejs.org) and a Gemini API key (free tier at aistudio.google.com) |
 | Gemini (subscription) | The [Antigravity CLI](https://antigravity.google) (`agy`), installed separately, signed in with a Google AI Pro/Ultra plan |
 | Local models | [Ollama](https://ollama.com), then download a model from Settings > Local models |
 | C++ projects | Visual Studio 2022 with "Desktop development with C++" (the free Community edition is fine) |
 | Local models running commands | [Git for Windows](https://git-scm.com) (its bash works best) |
 
+## Linux
+
+Download the `.AppImage` from the release, make it executable and run it:
+
+```bash
+chmod +x Dinos-ASW-*.AppImage
+./Dinos-ASW-*.AppImage
+```
+
+There is also a `.tar.gz` that doesn't update itself. Saving API keys needs a system keyring (GNOME Keyring or KWallet). The Linux build is new and has a few gaps compared with Windows: the raylib install button, screenshots of program windows, and the Win32 C++ templates are Windows only.
+
 ## Run it from the source code
 
 ```bash
-git clone https://github.com/DinoJakeYT/hatch-ai.git
-cd hatch-ai
+git clone https://github.com/DinoJakeYT/dinos-asw.git
+cd dinos-asw
 npm install
 npm start
 ```
 
-Your chats, settings and keys live in `%APPDATA%\Hatch`, and projects in `Documents\Hatch Projects`. API keys are encrypted with Windows' own protection (Electron safeStorage).
+Your chats, settings and keys live in `%APPDATA%\Dinos ASW`, and projects in `Documents\Dinos ASW Projects` (on Linux, `~/.config/Dinos ASW`). If you used Hatch, its data is moved over the first time you start Dinos ASW, and an existing `Documents\Hatch Projects` folder stays in use. API keys are encrypted with your system's own protection (Electron safeStorage).
 
 ## Making a release
 
-Releases are built and published from your own PC with the GitHub CLI (no GitHub Actions):
+The Windows installer is built and published from your own PC with the GitHub CLI. Publishing the release then starts a GitHub Actions workflow that builds the Linux files and adds them to it:
 
 ```bash
 npm version patch
 npm run release
 ```
 
-`npm version patch` (or `minor` / `major`) bumps the version, commits it and tags it. `npm run release` builds the installer, pushes the code and the tag, and creates the GitHub release with the installer and `latest.yml`, which installed copies of Hatch check to update themselves. Add notes with `npm run release -- "What's new"`.
+`npm version patch` (or `minor` / `major`) bumps the version, commits it and tags it. `npm run release` builds the installer, pushes the code and the tag, and creates the GitHub release with the installer and `latest.yml`, which installed copies of Dinos ASW check to update themselves. Add notes with `npm run release -- "What's new"`.
 
 You need [Git](https://git-scm.com) and the [GitHub CLI](https://cli.github.com) signed in (`gh auth login`) to the account that owns the repo. To build the installer without publishing it, run `npm run dist` (it ends up in `dist/`).
 
@@ -66,12 +79,12 @@ Electron, with no front-end framework. The main process (`main.mjs`) runs the ch
 - `codex.mjs`: the OpenAI Codex SDK, for ChatGPT and OpenAI.
 - `gemini.mjs`: the Gemini CLI (API key).
 - `agy.mjs`: the Antigravity CLI (Gemini subscription).
-- `local.mjs`: Hatch's own agent for Ollama models.
+- `local.mjs`: Dinos ASW's own agent for Ollama models.
 
 Teams, skills, Undo checkpoints, overnight work, usage tracking and the updater are in `lib/`, and the window is in `renderer/`.
 
 ## License
 
-Hatch is free software under the [GNU General Public License v3.0](LICENSE). Copyright (C) 2026 DinoJakeYT.
+Dinos ASW is free software under the [GNU General Public License v3.0](LICENSE). Copyright (C) 2026 DinoJakeYT.
 
-The installer includes third-party components under their own licenses: Electron, the Claude Agent SDK (Anthropic's terms), the OpenAI Codex CLI and the Gemini CLI (Apache 2.0), marked, DOMPurify and others listed in `package.json`. Hatch is an independent project, not made by or affiliated with Anthropic, OpenAI, Google or Ollama.
+The installer includes third-party components under their own licenses: Electron, the Claude Agent SDK (Anthropic's terms), the OpenAI Codex CLI and the Gemini CLI (Apache 2.0), marked, DOMPurify and others listed in `package.json`. Dinos ASW is an independent project, not made by or affiliated with Anthropic, OpenAI, Google or Ollama.

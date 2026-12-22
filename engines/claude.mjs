@@ -3,7 +3,7 @@
 import { query, createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import fs from 'node:fs';
-import { CLAUDE_EXE, settings, getKey, cleanEnv } from '../lib/config.mjs';
+import { CLAUDE_EXE, settings, getKey, cleanEnv, accountEnv, baseOf } from '../lib/config.mjs';
 import { MEMORY_DIR } from '../lib/memory.mjs';
 import * as skills from '../lib/skills.mjs';
 
@@ -11,7 +11,7 @@ const MODEL_PIN_VARS = ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNE
   'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL'];
 
 function providerEnv(provider, model) {
-  const env = cleanEnv();
+  const env = { ...cleanEnv(), ...accountEnv(provider) };
   // non-Claude endpoints: background jobs (titles, helpers) must use the chosen model too
   const viaEndpoint = (url, token) => {
     env.ANTHROPIC_BASE_URL = url;
@@ -33,10 +33,28 @@ const SDK_MODE = { ask: 'default', edits: 'acceptEdits', always: 'acceptEdits', 
 const HATCH_TOOLS = ['mcp__hatch__delegate', 'mcp__hatch__wait_for_helpers', 'mcp__hatch__propose_skill', 'mcp__hatch__create_team'];
 const EDIT_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 
-// Hatch's own tools for Claude. Team leads hand tasks to helper AIs: in the background (cloud leads)
+// Dinos ASW's own tools for Claude. Team leads hand tasks to helper AIs: in the background (cloud leads)
 // delegate returns at once and wait_for_helpers collects the reports; otherwise delegate waits for
 // the report. Any lead can propose a new skill, which the user approves in the chat.
-function hatchServer({ team, proposeSkill, createTeam }) {
+// a plugin's JSON schema, as the zod shape the Agent SDK wants
+function zodShape(schema = {}) {
+  const required = new Set(schema.required || []);
+  const one = s => {
+    if (s?.enum?.length && s.enum.every(v => typeof v === 'string')) return z.enum(s.enum);
+    if (s?.type === 'string') return z.string();
+    if (s?.type === 'number' || s?.type === 'integer') return z.number();
+    if (s?.type === 'boolean') return z.boolean();
+    if (s?.type === 'array') return z.array(one(s.items));
+    if (s?.type === 'object') return z.record(z.string(), z.any());
+    return z.any();
+  };
+  return Object.fromEntries(Object.entries(schema.properties || {}).map(([k, s]) => {
+    const t = s.description ? one(s).describe(s.description) : one(s);
+    return [k, required.has(k) ? t : t.optional()];
+  }));
+}
+
+function hatchServer({ team, proposeSkill, createTeam, pluginTools = [] }) {
   const reply = r => ({ content: [{ type: 'text', text: r.text }], isError: !r.ok });
   // Claude Code only runs several calls of a tool at once when it's marked read-only. These change
   // no files themselves; each helper's own file changes go through its own permission checks.
@@ -63,7 +81,7 @@ function hatchServer({ team, proposeSkill, createTeam }) {
   if (proposeSkill) {
     tools.push(tool(
       'propose_skill',
-      'Propose a new reusable skill (instructions every AI in Hatch can use in later chats). The user approves or declines it in the chat; this returns right away.',
+      'Propose a new reusable skill (instructions every AI in Dinos ASW can use in later chats). The user approves or declines it in the chat; this returns right away.',
       {
         name: z.string().describe('Short name in lowercase-with-dashes, like "raylib-fps-game"'),
         description: z.string().describe('One line: when an AI should use this skill'),
@@ -88,6 +106,9 @@ function hatchServer({ team, proposeSkill, createTeam }) {
       async args => reply(createTeam(args)),
       together,
     ));
+  }
+  for (const p of pluginTools) {
+    tools.push(tool(p.name, p.description, zodShape(p.parameters), async args => reply(await p.call(args)), p.readOnly ? together : undefined));
   }
   return createSdkMcpServer({ name: 'hatch', version: '1.0.0', alwaysLoad: true, timeout: 4 * 3600e3, tools });
 }
@@ -166,7 +187,10 @@ export async function run(ctx) {
     additionalDirectories: [MEMORY_DIR],
     // a reviewer helper can look, build and run, but not change files
     disallowedTools: ['AskUserQuestion', ...(ctx.noEdits ? EDIT_TOOLS : [])],
-    // skills imported into Hatch load as a plugin, next to the user's own Claude Code skills
+    // a message from a plugin gets only reading tools, so no allow rule in the user's own Claude settings
+    // (and no connector) can let it change, run or publish anything
+    ...(ctx.fromPlugin ? { tools: ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite'], strictMcpConfig: true } : {}),
+    // skills imported into Dinos ASW load as a plugin, next to the user's own Claude Code skills
     plugins: skills.catalog().length ? [{ type: 'local', path: skills.PLUGIN_DIR }] : [],
     skills: 'all',
     systemPrompt: { type: 'preset', preset: 'claude_code', append: ctx.instructions },
@@ -174,7 +198,8 @@ export async function run(ctx) {
     env: providerEnv(provider, model),
     stderr: data => console.error('[claude]', data),
     canUseTool: async (toolName, input, opts) => {
-      if (permission === 'always' || HATCH_TOOLS.includes(toolName)) return { behavior: 'allow', updatedInput: input };
+      const readPlugin = ctx.pluginTools?.some(p => p.readOnly && toolName === `mcp__hatch__${p.name}`);
+      if (permission === 'always' || HATCH_TOOLS.includes(toolName) || readPlugin) return { behavior: 'allow', updatedInput: input };
       if (permission === 'readonly') {
         return { behavior: 'deny', message: 'This chat is in read-only mode. Describe the change instead of making it.' };
       }
@@ -183,7 +208,7 @@ export async function run(ctx) {
     },
   };
   if (fs.existsSync(CLAUDE_EXE)) options.pathToClaudeCodeExecutable = CLAUDE_EXE;
-  if (ctx.team || ctx.proposeSkill || ctx.createTeam) options.mcpServers = { hatch: hatchServer(ctx) };   // canUseTool always allows these
+  if (ctx.team || ctx.proposeSkill || ctx.createTeam || ctx.pluginTools?.length) options.mcpServers = { hatch: hatchServer(ctx) };   // canUseTool always allows these
   // messages the user sends while Claude works reach it right after its next step, without stopping it
   if (ctx.takeMessages) {
     options.hooks = {
@@ -202,7 +227,7 @@ export async function run(ctx) {
     if (m.type === 'system' && m.subtype === 'init') {
       ctx.setSession(m.session_id);
     } else if (m.type === 'rate_limit_event') {
-      if (provider === 'sub') ctx.noteRateLimit(m.rate_limit_info);
+      if (baseOf(provider) === 'sub') ctx.noteRateLimit(m.rate_limit_info);
     } else if (m.type === 'stream_event') {
       const ev = m.event;
       const key = `${msgId}:${ev.index}`;

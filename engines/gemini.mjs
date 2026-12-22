@@ -7,7 +7,7 @@ import { MEMORY_DIR } from '../lib/memory.mjs';
 // headless Gemini can't stop to ask, so "ask" works like "edits"
 const APPROVAL = { readonly: 'plan', ask: 'auto_edit', edits: 'auto_edit', always: 'yolo', full: 'yolo' };
 
-// Gemini tool names -> the card names Hatch already knows how to draw
+// Gemini tool names -> the card names Dinos ASW already knows how to draw
 function toCard(name, p = {}) {
   const file = p.file_path || p.absolute_path || p.path;
   switch (name) {

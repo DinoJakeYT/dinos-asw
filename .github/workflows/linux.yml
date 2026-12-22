@@ -1,0 +1,31 @@
+# Builds the Linux app (AppImage and tar.gz) and adds it to the GitHub release.
+# Runs when a release is published; can also be run by hand to get the files without releasing.
+name: Linux build
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx electron-builder --linux --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dinos-asw-linux
+          path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/latest-linux.yml
+      - if: github.event_name == 'release'
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/*.AppImage dist/*.tar.gz dist/latest-linux.yml --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

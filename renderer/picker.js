@@ -4,20 +4,20 @@ let openRouterCatalog = null;
 
 function modelsFor(provider) {
   const extra = key => (state.settings.extraModels?.[key] || '').split(',').map(s => s.trim()).filter(Boolean);
-  switch (provider) {
-    case 'sub': return CLAUDE_MODELS.map(([m, t]) => ({ value: `sub:${m}`, label: t }));
+  switch (baseOf(provider)) {
+    case 'sub': return CLAUDE_MODELS.map(([m, t]) => ({ value: `${provider}:${m}`, label: t }));
     case 'api': return CLAUDE_MODELS.slice(1).map(([m, t]) => ({ value: `api:${m}`, label: t }));
     case 'chatgpt':
     case 'openai':
     case 'agy':
     case 'gemini':
-      return [{ value: `${provider}:`, label: 'Default' }, ...extra(provider).map(m => ({ value: `${provider}:${m}`, label: m }))];
+      return [{ value: `${provider}:`, label: 'Default' }, ...extra(baseOf(provider)).map(m => ({ value: `${provider}:${m}`, label: m }))];
     case 'openrouter':
       return (state.settings.favorites?.openrouter || []).map(id => ({ value: `openrouter:${id}`, label: id, star: true }));
     case 'custom':
       return (state.settings.custom?.models || '').split(',').map(s => s.trim()).filter(Boolean).map(m => ({ value: `custom:${m}`, label: m }));
     case 'local': {
-      // Hatch's own tools work with any model; Claude Code's tools need native tool support
+      // Dinos ASW's own tools work with any model; Claude Code's tools need native tool support
       const strict = state.settings.localEngine === 'claude';
       return [...state.conn.ollama.models].sort((a, b) => b.tools - a.tools).map(m => ({
         value: `local:${m.name}`, label: m.name, tag: m.size, disabled: strict && !m.tools, why: strict && !m.tools ? "can't build" : '',
@@ -29,7 +29,7 @@ function modelsFor(provider) {
 
 function limitTag(provider) {
   const L = state.usage.limits;
-  const w = Object.fromEntries(liveWindows(provider === 'sub' ? L.sub : provider === 'chatgpt' ? L.chatgpt : null));
+  const w = Object.fromEntries(liveWindows(['sub', 'chatgpt'].includes(baseOf(provider)) ? L[provider] : null));
   if (!w.five_hour) return '';
   return `5h ${w.five_hour.pct}%${w.seven_day ? ` · wk ${w.seven_day.pct}%` : ''}`;
 }

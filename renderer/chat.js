@@ -22,8 +22,8 @@ function describeTool(it) {
     case 'Bash':
     case 'PowerShell':
       return {
-        icon: inp.description === 'Hatch check' ? ICON.shieldOk : ICON.terminal,
-        verb: inp.description === 'Hatch check' ? 'Checked build' : 'Ran',
+        icon: inp.description === 'Dinos ASW check' ? ICON.shieldOk : ICON.terminal,
+        verb: inp.description === 'Dinos ASW check' ? 'Checked build' : 'Ran',
         target: inp.command, sections: [['Command', inp.command], ['Output', it.result]],
       };
     case 'Write': {
@@ -484,12 +484,12 @@ function updateBanner() {
     }
   } else if (reason === 'signin' && provider === 'agy' && state.conn.logins.agy?.missing) {
     text = state.installingAgy ? '<strong>Installing the Antigravity CLI…</strong> This takes a minute.'
-      : `<strong>Gemini needs Google's Antigravity CLI (agy).</strong> Hatch can install it for you from antigravity.google.`;
+      : `<strong>Gemini needs Google's Antigravity CLI (agy).</strong> Dinos ASW can install it for you from antigravity.google.`;
     if (!state.installingAgy) { btn = 'Install'; action = 'install'; }
     const err = state.signInError.agy;
     if (err) text += `<br><span class="err-text">${esc(err)}</span>`;
   } else if (reason === 'signin') {
-    text = `<strong>Sign in to ${esc(name)}</strong> to use your ${{ sub: 'Claude Pro/Max', agy: 'Google AI Pro/Ultra' }[provider] || 'ChatGPT'} plan. Or pick another AI from the menu at the top.`;
+    text = `<strong>Sign in to ${esc(name)}</strong> to use your ${{ sub: 'Claude Pro/Max', agy: 'Google AI Pro/Ultra' }[baseOf(provider)] || 'ChatGPT'} plan. Or pick another AI from the menu at the top.`;
     btn = 'Sign in'; action = 'signin';
     const err = state.signInError[provider];
     if (err) text += `<br><span class="err-text">${esc(err)}</span>`;
@@ -497,7 +497,7 @@ function updateBanner() {
     text = `<strong>Add your ${esc(name)} ${provider === 'custom' ? 'provider' : 'API key'}</strong> in Settings to use it.`;
     btn = 'Open settings'; action = 'keys';
   } else if (reason === 'node') {
-    text = '<strong>Gemini needs Node.js.</strong> Install it from nodejs.org, then restart Hatch.';
+    text = '<strong>Gemini needs Node.js.</strong> Install it from nodejs.org, then restart Dinos ASW.';
   } else if (reason === 'ollama') {
     text = "<strong>Ollama isn't reachable.</strong> Start Ollama, or check its address in Settings.";
     btn = 'Open settings'; action = 'local';
@@ -572,7 +572,7 @@ function refreshSendButton() {
   els.send.classList.toggle('stop', stop);
   els.send.title = stop ? 'Stop' : state.running ? 'Send now (the AI sees it at its next step, without stopping)' : 'Send';
   els.send.disabled = !state.running && (!typed || !state.ready);
-  els.input.placeholder = state.running ? 'Add something while it works…' : 'Message Hatch…';
+  els.input.placeholder = state.running ? 'Add something while it works…' : 'Message Dinos ASW…';
 }
 
 function autosize() {

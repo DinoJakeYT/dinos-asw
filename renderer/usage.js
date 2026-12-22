@@ -24,14 +24,14 @@ function liveWindows(lim) {
 
 function limitReached(provider) {
   if (state.usage.limits?.blocked?.[provider]) return true;
-  const lim = provider === 'sub' ? state.usage.limits?.sub : provider === 'chatgpt' ? state.usage.limits?.chatgpt : null;
+  const lim = ['sub', 'chatgpt'].includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
   return liveWindows(lim).some(([, v]) => v.pct >= 100);
 }
 
 function limitResetText(provider) {
   const b = state.usage.limits?.blocked?.[provider];
   if (b?.resetsText) return b.resetsText;
-  const lim = provider === 'sub' ? state.usage.limits?.sub : provider === 'chatgpt' ? state.usage.limits?.chatgpt : null;
+  const lim = ['sub', 'chatgpt'].includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
   const full = liveWindows(lim).find(([, v]) => v.pct >= 100);
   return full ? fmtReset(full[1].resetsAt) : '';
 }
@@ -48,8 +48,8 @@ function usageSummary(provider) {
   const rows = [];
   let note = '';
 
-  if (provider === 'sub' || provider === 'chatgpt') {
-    const w = Object.fromEntries(liveWindows(provider === 'sub' ? L.sub : L.chatgpt));
+  if (['sub', 'chatgpt'].includes(baseOf(provider))) {
+    const w = Object.fromEntries(liveWindows(L[provider]));
     for (const k of ['five_hour', 'seven_day']) {
       if (w[k]) rows.push(meterRow(WINDOW_LABEL[k], w[k].pct, w[k].resetsAt && !w[k].wasReset ? `Resets ${fmtReset(w[k].resetsAt)}` : ''));
     }
@@ -103,7 +103,7 @@ function renderUsageDialog() {
   const cards = [];
   const tokensLine = p => {
     const m = monthRow(p);
-    return `<div class="small">This month in Hatch: ${m.turns} messages · ${fmtTokens(m.input)} in · ${fmtTokens(m.output)} out</div>`;
+    return `<div class="small">This month in Dinos ASW: ${m.turns} messages · ${fmtTokens(m.input)} in · ${fmtTokens(m.output)} out</div>`;
   };
   const blockedLine = p => {
     const b = L.blocked?.[p];
@@ -117,6 +117,10 @@ function renderUsageDialog() {
 
   if (state.conn.logins.sub?.signedIn || L.sub) {
     cards.push(usageCard('sub', blockedLine('sub') + windowsHtml(L.sub, 'Press Refresh to load your plan limits.') + tokensLine('sub')));
+  }
+  for (const p of PROVIDER_ORDER.filter(k => PROVIDER_META[k].base)) {
+    if (!state.conn.logins[p]?.signedIn && !L[p]) continue;
+    cards.push(usageCard(p, blockedLine(p) + windowsHtml(L[p], 'Shows up after your first message on this account.') + tokensLine(p)));
   }
   if (state.conn.logins.chatgpt?.signedIn || L.chatgpt) {
     cards.push(usageCard('chatgpt', blockedLine('chatgpt') + windowsHtml(L.chatgpt, 'Shows up after your first ChatGPT message.') + tokensLine('chatgpt')));
@@ -140,7 +144,7 @@ function renderUsageDialog() {
   }
   for (const p of ['openai', 'gemini', 'custom']) {
     if (state.conn.keys[PROVIDER_META[p].key] || monthRow(p).turns) {
-      cards.push(usageCard(p, '<div class="small">This service doesn\'t share limits with apps, so Hatch counts what you send.</div>' + blockedLine(p) + tokensLine(p)));
+      cards.push(usageCard(p, '<div class="small">This service doesn\'t share limits with apps, so Dinos ASW counts what you send.</div>' + blockedLine(p) + tokensLine(p)));
     }
   }
   if (state.conn.ollama.ok || monthRow('local').turns) cards.push(usageCard('local', '<div class="big">Free</div>' + tokensLine('local')));

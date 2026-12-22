@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data:; font-src file: data:">
-  <title>Hatch</title>
+  <title>Dinos ASW</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="app">
     <aside id="sidebar">
-      <div class="brand"><img src="../assets/logo.svg" alt=""><span>Hatch</span></div>
+      <div class="brand"><img src="../assets/logo.svg" alt=""><span>Dinos ASW</span></div>
       <button id="newChat" class="new-chat">
         <svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg>
         New chat
@@ -73,7 +73,7 @@
           <button id="nightBtn" class="night-btn" title="Work on this overnight" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z"/></svg>
           </button>
-          <textarea id="input" rows="1" placeholder="Message Hatch…"></textarea>
+          <textarea id="input" rows="1" placeholder="Message Dinos ASW…"></textarea>
           <button id="send" title="Send" disabled>
             <svg class="icon-send" viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5"/></svg>
             <svg class="icon-stop" viewBox="0 0 20 20"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/></svg>
@@ -97,7 +97,7 @@
 
           <div class="pane" data-pane="accounts">
             <h3>Accounts</h3>
-            <p class="hint">Sign in to use the plans you already pay for. Sign-in opens inside Hatch.</p>
+            <p class="hint">Sign in to use the plans you already pay for. Sign-in opens inside Dinos ASW.</p>
             <div class="card-set" id="acct-sub"></div>
             <div class="card-set" id="acct-chatgpt"></div>
             <div class="card-set" id="acct-agy"></div>
@@ -148,7 +148,7 @@
             <div class="card-set">
               <div class="title-line">How local models build things</div>
               <label class="perm-opt"><input type="radio" name="localEngine" value="hatch">
-                <div><b>Hatch tools (recommended)</b><span>A few simple actions (create file, edit, run, read, open, remember) that even small models handle. Works with every model.</span></div></label>
+                <div><b>Dinos ASW tools (recommended)</b><span>A few simple actions (create file, edit, run, read, open, remember) that even small models handle. Works with every model.</span></div></label>
               <label class="perm-opt"><input type="radio" name="localEngine" value="claude">
                 <div><b>Claude Code tools</b><span>The full Claude Code toolset. Only big models with tool support (like glm-4.7-flash) keep up with it.</span></div></label>
               <label class="field">Context size (tokens the model can keep in mind)<input type="number" id="localContext" min="4096" step="4096"></label>
@@ -167,14 +167,14 @@
             </div>
             <div class="card-set">
               <div class="title-line">Seeing screenshots</div>
-              <p class="hint">When a local model previews what it built, models that can see images get the screenshot itself. For the rest, this vision model looks at it and describes it in words, and Hatch adds measured facts (size, main colors, blank or not). Small vision models like moondream are rough; for sharper descriptions install a bigger one, e.g. <code>ollama pull qwen2.5vl</code> or <code>ollama pull gemma3:4b</code>.</p>
+              <p class="hint">When a local model previews what it built, models that can see images get the screenshot itself. For the rest, this vision model looks at it and describes it in words, and Dinos ASW adds measured facts (size, main colors, blank or not). Small vision models like moondream are rough; for sharper descriptions install a bigger one, e.g. <code>ollama pull qwen2.5vl</code> or <code>ollama pull gemma3:4b</code>.</p>
               <label class="field">Vision model<select id="visionModel"></select></label>
             </div>
           </div>
 
           <div class="pane" data-pane="skills">
             <h3>Skills</h3>
-            <p class="hint">Skills are folders of instructions (sometimes with scripts) that teach an AI how to do something, in the SKILL.md format Claude, ChatGPT (Codex) and Gemini share. Hatch gives your skills to every AI, local models included. Only import skills from people you trust: the AI will follow them.</p>
+            <p class="hint">Skills are folders of instructions (sometimes with scripts) that teach an AI how to do something, in the SKILL.md format Claude, ChatGPT (Codex) and Gemini share. Dinos ASW gives your skills to every AI, local models included. Only import skills from people you trust: the AI will follow them.</p>
             <div class="card-set">
               <div class="title-line">Import from GitHub</div>
               <div class="line"><input type="text" id="skillUrl" placeholder="https://github.com/owner/repo, or a link to one skill folder" spellcheck="false"><button class="btn primary" id="skillFind">Find skills</button></div>
@@ -215,7 +215,7 @@
 
           <div class="pane" data-pane="phone">
             <h3>Phone</h3>
-            <p class="hint">Use Hatch from your phone's browser: watch chats live, start new ones, send messages (even while an AI works), approve steps, stop and undo. Your PC does the work, so keep Hatch open.</p>
+            <p class="hint">Use Dinos ASW from your phone's browser: watch chats live, start new ones, send messages (even while an AI works), approve steps, stop and undo. Your PC does the work, so keep Dinos ASW open.</p>
             <div class="card-set">
               <label class="check-line"><input type="checkbox" id="phoneOn"> Let my phone connect</label>
               <div id="phoneBox" class="phone-box" hidden>
@@ -223,7 +223,7 @@
                 <ol class="hint phone-steps">
                   <li>Connect your phone to the same Wi-Fi as this PC (not needed for the "Anywhere" codes).</li>
                   <li>Scan the code with your phone's camera and open the link.</li>
-                  <li>Optional: use "Add to Home Screen" in the phone's browser to get a Hatch app icon.</li>
+                  <li>Optional: use "Add to Home Screen" in the phone's browser to get a Dinos ASW app icon.</li>
                 </ol>
                 <div class="line"><span class="status-text" id="phoneStatus"></span></div>
                 <div class="line">
@@ -238,15 +238,27 @@
               <p class="hint">Or use your own web address: point a tunnel to <code>http://localhost:<span id="phoneTunnelPort">7820</span></code> on this PC (in Cloudflare: Zero Trust &gt; Networks &gt; Tunnels &gt; your tunnel &gt; Public hostnames), then type the address here. Put Cloudflare Access in front of it so only you can even reach the page.</p>
               <label class="field">Your web address<input type="text" id="phoneWeb" placeholder="https://hatch.example.com" spellcheck="false"></label>
             </div>
-            <p class="hint">Anyone with this code can use Hatch on this PC, so don't share it or show it in videos. If one gets out, press "Disconnect all phones" for a new code. The first time you turn this on, Windows asks whether Hatch may use the network: allow it on private networks.</p>
+            <p class="hint">Anyone with this code can use Dinos ASW on this PC, so don't share it or show it in videos. If one gets out, press "Disconnect all phones" for a new code. The first time you turn this on, Windows asks whether Dinos ASW may use the network: allow it on private networks.</p>
+          </div>
+
+          <div class="pane" data-pane="plugins">
+            <h3>Plugins</h3>
+            <p class="hint">Plugins connect Dinos ASW to other applications: they can give the AIs new tools, react to replies and send messages. How to write one is in docs/PLUGINS.md.</p>
+            <div class="line">
+              <button class="btn" id="pluginOpen">Open folder</button>
+              <button class="btn" id="pluginReload">Reload</button>
+              <button class="btn" id="pluginExample">Add the example</button>
+            </div>
+            <div id="pluginList"></div>
           </div>
 
           <div class="pane" data-pane="about">
-            <h3>Hatch <span id="aboutVersion"></span></h3>
-            <p class="hint">Free and open source under the GPL-3.0 license. <a id="aboutLink" href="https://github.com/DinoJakeYT/hatch-ai">Source code, releases and issues on GitHub</a></p>
+            <h3>Dinos ASW <span id="aboutVersion"></span></h3>
+            <p class="hint">Dinos Agentic Swarm Worker.</p>
+            <p class="hint">Free and open source under the GPL-3.0 license. <a id="aboutLink" href="https://github.com/DinoJakeYT/dinos-asw">Source code, releases and issues on GitHub</a></p>
             <div class="card-set">
               <div class="title-line">Updates <span class="st" id="updateState"></span></div>
-              <p class="hint">Hatch checks GitHub for a new version every few hours, downloads it in the background, and installs it when you restart Hatch (or the next time you close it). Your chats, settings and projects stay as they are.</p>
+              <p class="hint">Dinos ASW checks GitHub for a new version every few hours, downloads it in the background, and installs it when you restart Dinos ASW (or the next time you close it). Your chats, settings and projects stay as they are.</p>
               <div class="line"><button class="btn" id="updateCheck">Check now</button><button class="btn primary" id="updateInstall" hidden>Restart and update</button></div>
             </div>
           </div>
@@ -304,7 +316,7 @@
         <div class="usage-grid" id="usageGrid"></div>
         <div class="card-set">
           <div class="title-line">Monthly budgets</div>
-          <p class="hint">For pay-as-you-go keys. Hatch counts Claude API spend itself and reads OpenRouter's own numbers.</p>
+          <p class="hint">For pay-as-you-go keys. Dinos ASW counts Claude API spend itself and reads OpenRouter's own numbers.</p>
           <div class="line">
             <label class="field">Claude API ($ per month, 0 = none)<input type="number" id="budget-anthropic" min="0" step="1"></label>
             <label class="field">OpenRouter ($ per month, 0 = none)<input type="number" id="budget-openrouter" min="0" step="1"></label>
@@ -337,7 +349,7 @@
         <ul class="night-notes">
           <li>It plans, builds, tests and fixes on its own, then keeps improving, all inside this chat's project folder, without asking.</li>
           <li>It saves a checkpoint (with git) after every working build. In the morning the project is at its last working version.</li>
-          <li>Hatch keeps your PC awake. Leave Hatch open (minimizing is fine).</li>
+          <li>Dinos ASW keeps your PC awake. Leave Dinos ASW open (minimizing is fine).</li>
           <li>You get a report and a notification when it's done.</li>
         </ul>
         <span class="status-text" id="nightStatus"></span>
@@ -359,7 +371,7 @@
         <label class="field">Name<input type="text" id="skillName" placeholder="Short, like raylib-fps-game" spellcheck="false"></label>
         <label class="field">When should an AI use it?<input type="text" id="skillDesc" placeholder="One line, like: Use when making a first-person shooter in C++ with raylib"></label>
         <label class="field">Instructions (Markdown)<textarea id="skillBody" spellcheck="false" placeholder="# How to ...&#10;&#10;1. First...&#10;2. Then...&#10;&#10;Tips, rules, example code: whatever the AI should follow."></textarea></label>
-        <p class="hint">Every AI in Hatch gets your skills in new chats and uses one when its description fits the task. Keep it focused: one kind of job per skill.</p>
+        <p class="hint">Every AI in Dinos ASW gets your skills in new chats and uses one when its description fits the task. Keep it focused: one kind of job per skill.</p>
         <span class="status-text" id="skillDlgStatus"></span>
       </div>
       <div class="dlg-foot">

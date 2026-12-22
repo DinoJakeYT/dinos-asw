@@ -1,4 +1,4 @@
-// Hatch on a phone: the chats from the PC, live, in the phone's browser. The PC does all the work;
+// Dinos ASW on a phone: the chats from the PC, live, in the phone's browser. The PC does all the work;
 // this page shows it and sends what you type or tap. It talks to lib/remote.mjs.
 const $ = id => document.getElementById(id);
 
@@ -47,7 +47,7 @@ function modelName(value) {
   const [p, ...rest] = String(value || 'sub:').split(':');
   const m = rest.join(':').replace(/:latest$/, '');
   const names = { sub: 'Claude', api: 'Claude API', chatgpt: 'ChatGPT', openai: 'OpenAI', agy: 'Gemini', gemini: 'Gemini', openrouter: 'OpenRouter', custom: 'Custom', local: 'Local' };
-  return `${names[p] || p}${m ? ` ${m}` : ''}`;
+  return `${names[p] || names[p.split('_')[0]] || p}${m ? ` ${m}` : ''}`;
 }
 
 function md(text) {
@@ -107,7 +107,7 @@ function connect() {
 function setConn(on) {
   for (const id of ['conn', 'conn2']) {
     $(id).classList.toggle('on', on);
-    $(id).title = on ? 'Connected to your PC' : 'Not connected: is Hatch open and the PC on the same network?';
+    $(id).title = on ? 'Connected to your PC' : 'Not connected: is Dinos ASW open and the PC on the same network?';
   }
 }
 
@@ -174,7 +174,7 @@ function openNew() {
   sel.value = String(i >= 0 ? i : 0);
   $('permSel').value = state.defaultPermission;
   $('messages').innerHTML = '';
-  $('messages').append(el('div', 'empty', state.models.length ? 'What should we hatch? Pick an AI above, then type below.' : 'No AI is ready on your PC yet: set one up in Hatch first.'));
+  $('messages').append(el('div', 'empty', state.models.length ? 'What should we hatch? Pick an AI above, then type below.' : 'No AI is ready on your PC yet: set one up in Dinos ASW first.'));
   renderActivity();
   updateComposer();
   $('input').focus();
@@ -218,7 +218,7 @@ function describe(it) {
   switch (it.name) {
     case 'Write': return [running ? 'Writing' : 'Created', fileName(p.file_path), p.content];
     case 'Edit': case 'MultiEdit': return [running ? 'Editing' : 'Edited', fileName(p.file_path), p.new_string];
-    case 'Bash': case 'PowerShell': return [p.description === 'Hatch check' ? 'Checked build' : running ? 'Running' : 'Ran', p.command, it.result];
+    case 'Bash': case 'PowerShell': return [p.description === 'Dinos ASW check' ? 'Checked build' : running ? 'Running' : 'Ran', p.command, it.result];
     case 'Read': return ['Read', fileName(p.file_path), ''];
     case 'LS': case 'Glob': case 'Grep': return ['Looked through files', p.pattern || p.path || '', it.result];
     case 'TodoWrite': return ['Plan', `${todos.filter(t => t.status === 'completed').length}/${todos.length} done`, todos.map(t => `${t.status === 'completed' ? '☑' : t.status === 'in_progress' ? '◐' : '☐'} ${t.content}`).join('\n')];
@@ -401,7 +401,7 @@ function updateComposer() {
   const running = !state.newChat && !!state.chat?.running;
   $('sendBtn').classList.toggle('stop', running && !typed);
   $('sendBtn').setAttribute('aria-label', running && !typed ? 'Stop' : 'Send');
-  $('input').placeholder = running ? 'Add something while it works…' : 'Message Hatch…';
+  $('input').placeholder = running ? 'Add something while it works…' : 'Message Dinos ASW…';
 }
 
 function autosize() {

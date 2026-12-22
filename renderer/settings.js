@@ -5,6 +5,7 @@ const TABS = [
   ['keys', 'API keys', ICON.key],
   ['local', 'Local models', ICON.chip],
   ['skills', 'Skills', ICON.spark],
+  ['plugins', 'Plugins', ICON.handoff],
   ['guides', 'Guides', ICON.list],
   ['teams', 'Teams', ICON.team],
   ['behavior', 'Permissions', ICON.shieldOk],
@@ -59,6 +60,7 @@ function renderSettingsAll() {
   renderKeyCards();
   renderLocalPane();
   renderBehaviorPane();
+  api.plugins().then(renderPlugins);
   const s = state.settings;
   $('customName').value = s.custom?.name || '';
   $('customUrl').value = s.custom?.baseUrl || '';
@@ -75,7 +77,17 @@ function renderSettingsAccounts() {
     chatgpt: 'Uses your ChatGPT Plus or Pro plan through OpenAI Codex.',
     agy: 'Uses your Google AI Pro or Ultra plan through Google\'s Antigravity CLI (agy), which you install from antigravity.google. Sign-in opens in your normal browser. A Gemini API key (under API keys) works too.',
   };
-  for (const p of ['sub', 'chatgpt', 'agy']) {
+  // extra accounts get cards of their own under the first Claude / ChatGPT one
+  document.querySelectorAll('.extra-account').forEach(n => n.remove());
+  const extras = PROVIDER_ORDER.filter(p => PROVIDER_META[p].base);
+  for (const p of [...extras].reverse()) {
+    const card = el('<div class="card-set extra-account"></div>');
+    card.id = `acct-${p}`;
+    $(`acct-${PROVIDER_META[p].base}`).after(card);
+    NAMES[p] = PROVIDER_META[p].name;
+    HINTS[p] = `${HINTS[PROVIDER_META[p].base]} This one signs in separately from your other account.`;
+  }
+  for (const p of ['sub', 'chatgpt', 'agy', ...extras]) {
     const box = $(`acct-${p}`);
     const st = state.conn.logins[p] || {};
     const signing = state.signingIn === p;
@@ -94,6 +106,23 @@ function renderSettingsAccounts() {
           : `<button class="btn primary" data-a="in"${signing ? ' disabled' : ''}>Sign in</button>`}
         ${signing ? `${p === 'agy' ? '' : '<button class="btn" data-a="browser">Use my browser instead</button>'}<button class="btn" data-a="cancel">Cancel</button>` : ''}
       </div>`;
+    const line = box.querySelector('.line');
+    if (p === 'sub' || p === 'chatgpt') {
+      const add = el(`<button class="btn">Add another ${p === 'sub' ? 'Claude' : 'ChatGPT'} account</button>`);
+      add.addEventListener('click', async () => {
+        const r = await api.addAccount(p);
+        if (r.error) return void confirmBox({ title: 'Couldn\'t add the account', text: r.error, yes: 'OK' });
+        useAccounts(r.accounts);
+      });
+      line.append(add);
+    } else if (PROVIDER_META[p].base) {
+      const del = el('<button class="btn">Remove account</button>');
+      del.addEventListener('click', async () => {
+        const r = await confirmBox({ title: `Remove ${NAMES[p]}?`, text: 'Signs it out on this PC and deletes its saved session files. Your chats stay.', yes: 'Remove', danger: true });
+        if (r.ok) useAccounts((await api.removeAccount(p)).accounts);
+      });
+      line.append(del);
+    }
     box.querySelector('[data-a="in"]')?.addEventListener('click', () => startSignIn(p));
     box.querySelector('[data-a="install"]')?.addEventListener('click', () => installAgy());
     box.querySelector('[data-a="browser"]')?.addEventListener('click', () => api.signInWithBrowser());
@@ -106,6 +135,13 @@ function renderSettingsAccounts() {
       renderHeader();
     });
   }
+}
+
+function useAccounts(list) {
+  state.settings.accounts = list;
+  syncAccounts(list);
+  renderSettingsAccounts();
+  renderHeader();
 }
 
 api.onAuthEvent(ev => {
@@ -318,7 +354,7 @@ async function startPull(name) {
   await modelsChanged();
 }
 
-// the AI menu and the rest of Hatch learn about the change too
+// the AI menu and the rest of Dinos ASW learn about the change too
 async function modelsChanged() {
   await loadConnections(true);
   await loadModels();
@@ -389,7 +425,7 @@ async function loadSkills() {
     });
     row.querySelector('b').textContent = s.title;
     row.querySelector('.desc').textContent = s.description || '';
-    // a link or folder it came from, or how it was made ("Made in Hatch", "Proposed by Claude in ...")
+    // a link or folder it came from, or how it was made ("Made in Dinos ASW", "Proposed by Claude in ...")
     row.querySelector('.src').textContent = !s.source ? '' : /^(https?:|[a-z]:[\\/])/i.test(s.source) ? `From ${s.source}` : s.source;
     row.querySelector('input').addEventListener('change', async e => { await api.setSkillEnabled(s.name, e.target.checked); loadSkills(); });
     row.querySelector('.btn.danger').addEventListener('click', async () => {
@@ -506,7 +542,7 @@ $('guideFolder').addEventListener('click', () => api.openGuides());
 
 // ---------- teams ----------
 
-// Every model Hatch can run, grouped by AI; leads can't be Gemini (it can't be given the delegate tool).
+// Every model Dinos ASW can run, grouped by AI; leads can't be Gemini (it can't be given the delegate tool).
 function modelOptions(selected, { lead = false } = {}) {
   let found = false;
   let html = '';
@@ -654,7 +690,7 @@ async function loadPhone(status) {
   if (s.enabled && !s.running) codes.appendChild(el(`<p class="hint">${esc(s.error || 'Starting…')}</p>`));
   else if (s.running && !s.urls.length) codes.appendChild(el('<p class="hint">This PC isn\'t connected to a network right now.</p>'));
   for (const u of s.urls) {
-    // the QR code is made by Hatch itself (lib/remote.mjs)
+    // the QR code is made by Dinos ASW itself (lib/remote.mjs)
     const label = { web: 'Anywhere (your web address)', tailscale: 'Anywhere (Tailscale)' }[u.kind] || 'Home network';
     const card = el(`<div class="phone-code"><div class="qr">${u.qr}</div><b>${label}</b><span class="addr"></span><button class="btn">Copy link</button></div>`);
     card.querySelector('.addr').textContent = u.kind === 'web' ? u.address : `${u.address}:${s.port}`;
@@ -673,7 +709,7 @@ $('phoneWeb').addEventListener('change', async () => {
   catch (err) { setStatus($('phoneStatus'), cleanErr(err), 'bad'); }
 });
 $('phoneReset').addEventListener('click', async () => {
-  const r = await confirmBox({ title: 'Disconnect all phones?', text: 'Hatch makes a new code. Phones that were connected have to scan it again.', yes: 'Disconnect', danger: true });
+  const r = await confirmBox({ title: 'Disconnect all phones?', text: 'Dinos ASW makes a new code. Phones that were connected have to scan it again.', yes: 'Disconnect', danger: true });
   if (r.ok) loadPhone(await api.resetPhoneKey());
 });
 api.onPhoneChanged(() => { if ($('settings').open) loadPhone(); });
@@ -688,8 +724,8 @@ function updateText(s) {
     case 'source': return 'Running from the source code: get updates with git pull';
     case 'checking': return 'Checking…';
     case 'latest': return 'You have the latest version';
-    case 'downloading': return `Downloading Hatch ${s.version || ''}… ${s.percent || 0}%`;
-    case 'ready': return `Hatch ${s.version} is ready to install`;
+    case 'downloading': return `Downloading Dinos ASW ${s.version || ''}… ${s.percent || 0}%`;
+    case 'ready': return `Dinos ASW ${s.version} is ready to install`;
     case 'error': return /404|latest\.yml|no published versions/i.test(s.message || '') ? 'No release on GitHub yet' : `Couldn't check for updates: ${s.message}`;
     default: return '';
   }
@@ -704,7 +740,7 @@ function renderUpdate() {
   $('updateInstall').hidden = s.state !== 'ready';
   // the sidebar shows a ready update too, so it's not missed
   els.updateBtn.hidden = s.state !== 'ready';
-  els.updateBtn.innerHTML = s.state === 'ready' ? `${svg(ICON.download)}<span>Hatch ${esc(s.version)} is ready · Restart</span>` : '';
+  els.updateBtn.innerHTML = s.state === 'ready' ? `${svg(ICON.download)}<span>Dinos ASW ${esc(s.version)} is ready · Restart</span>` : '';
 }
 
 async function installUpdate() {
@@ -712,7 +748,7 @@ async function installUpdate() {
   if (busy.length) {
     const r = await confirmBox({
       title: 'Restart now?',
-      text: `${busy.length === 1 ? 'An AI is' : 'AIs are'} still working (${busy.map(c => `"${c.title}"`).join(', ')}). Restarting stops ${busy.length === 1 ? 'it' : 'them'}. The update also installs by itself the next time you close Hatch.`,
+      text: `${busy.length === 1 ? 'An AI is' : 'AIs are'} still working (${busy.map(c => `"${c.title}"`).join(', ')}). Restarting stops ${busy.length === 1 ? 'it' : 'them'}. The update also installs by itself the next time you close Dinos ASW.`,
       yes: 'Restart and update', danger: true,
     });
     if (!r.ok) return;
@@ -807,3 +843,31 @@ function saveMemorySettings() {
 ['compressModel', 'compressAt', 'autoCompress'].forEach(id => $(id).addEventListener('change', saveMemorySettings));
 
 api.onMemoryChanged(() => { if ($('settings').open) loadMemoryPane(); });
+
+// ---------- plugins ----------
+
+function renderPlugins(list) {
+  const box = $('pluginList');
+  box.innerHTML = list.length ? '' : '<p class="hint">No plugins yet.</p>';
+  for (const p of list) {
+    const card = el(`<div class="card-set">
+      <label class="title-line"><input type="checkbox"${p.enabled ? ' checked' : ''}> <span></span></label>
+      <p class="hint"></p><p class="hint err-text"></p></div>`);
+    card.querySelector('.title-line span').textContent = `${p.name}${p.version ? ` ${p.version}` : ''}`;
+    const [about, error] = card.querySelectorAll('p');
+    about.textContent = `${p.description}${p.tools.length ? ` Tools: ${p.tools.join(', ')}` : ''}`;
+    error.textContent = p.error;
+    card.querySelector('input').addEventListener('change', async e => {
+      if (e.target.checked) {
+        const r = await confirmBox({ title: `Turn on ${p.name}?`, text: 'A plugin is a program with the same access to this PC as you. Only turn on plugins you trust.', yes: 'Turn on' });
+        if (!r.ok) { e.target.checked = false; return; }
+      }
+      renderPlugins(await api.setPlugin(p.id, e.target.checked));
+    });
+    box.appendChild(card);
+  }
+}
+
+$('pluginOpen').addEventListener('click', () => api.openPlugins());
+$('pluginReload').addEventListener('click', async () => renderPlugins(await api.reloadPlugins()));
+$('pluginExample').addEventListener('click', async () => renderPlugins(await api.addExamplePlugin()));

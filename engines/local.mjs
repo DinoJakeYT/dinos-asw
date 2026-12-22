@@ -1,9 +1,9 @@
-// Hatch's own agent for local (Ollama) models.
+// Dinos ASW's own agent for local (Ollama) models.
 // Small models get lost in big tool schemas, so they act through a handful of simple tags
-// in their reply, which Hatch carries out while the reply streams in:
+// in their reply, which Dinos ASW carries out while the reply streams in:
 //   <plan>- [ ] step</plan>   <file path="..">content</file>   <edit path=".."><find>..</find><replace>..</replace></edit>
 //   <run timeout="5">command</run>   <read path=".."/>   <list path="."/>   <open path=".."/>   <remember>fact</remember>
-// Hatch also keeps them on the method a stronger agent follows (see lib/guides.mjs): it tells them
+// Dinos ASW also keeps them on the method a stronger agent follows (see lib/guides.mjs): it tells them
 // what this PC has, rejects placeholder files, blocks repeating a failed command unchanged,
 // points at the exact lines compiler errors refer to, builds the code itself when the model
 // says "done" without testing, and stops honestly when it can't get there.
@@ -42,16 +42,17 @@ const PROGRAM_RUN = /(^|[;&|]\s*)(\.\/|start\s)|\.exe(\s|$)|(^|[;&|]\s*)(python|
 const PROGRAM_TIMEOUT = 8000;
 
 const BASH = ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find(p => fs.existsSync(p));
-const SHELL = BASH ? { exe: BASH, args: c => ['-c', c], name: 'bash (Git Bash on Windows)' }
+const SHELL = process.platform !== 'win32' ? { exe: 'bash', args: c => ['-c', c], name: 'bash' }
+  : BASH ? { exe: BASH, args: c => ['-c', c], name: 'bash (Git Bash on Windows)' }
   : { exe: 'powershell.exe', args: c => ['-NoProfile', '-Command', c], name: 'PowerShell on Windows' };
 
 function systemPrompt(cwd, instructions, chosenGuides, { canPropose = false } = {}) {
-  return `You are Hatch, an assistant that builds things on the user's Windows computer. You create files and run commands yourself by writing action tags. Never just show code and tell the user to save it.
+  return `You are Dinos ASW, an assistant that builds things on the user's ${process.platform === 'win32' ? 'Windows' : 'Linux'} computer. You create files and run commands yourself by writing action tags. Never just show code and tell the user to save it.
 
 Project folder: ${cwd}
-All paths are relative to it. Commands run in ${SHELL.name} inside it.
+${process.platform === 'win32' ? '' : 'This is Linux: ignore anything below about Windows, Win32, cl or raylib downloads. Build native programs for Linux without an .exe ending, and do not preview program windows.\n'}All paths are relative to it. Commands run in ${SHELL.name} inside it.
 
-Action tags (Hatch carries them out and the user watches):
+Action tags (Dinos ASW carries them out and the user watches):
 <plan>
 - [ ] step
 - [x] finished step
@@ -90,7 +91,7 @@ Assistant: On it!
 int main() { std::cout << "Hello!" << std::endl; return 0; }
 </file>
 <run>${toolchain.cppBuildCommand(['main.cpp'], 'hello.exe', {}) || 'g++ main.cpp -o hello.exe'}</run>
-(Hatch shows you the build output, then you continue:)
+(Dinos ASW shows you the build output, then you continue:)
 <run>./hello.exe</run>
 (it printed Hello!)
 <plan>
@@ -305,7 +306,7 @@ function insideProject(cwd, p, full) {
   return abs;
 }
 
-// Reading may also look inside installed skills and Hatch's templates.
+// Reading may also look inside installed skills and Dinos ASW's templates.
 function readable(cwd, p, full) {
   const abs = path.resolve(cwd, (p || '').replace(/^["']|["']$/g, ''));
   if (p && (isInside(skills.SKILLS_DIR, abs) || isInside(TEMPLATES_DIR, abs))) return abs;
@@ -342,13 +343,17 @@ function sourceFiles(dir, re, depth = 0) {
 // gets a keyboard nobody types on, like a real window waiting for its player.
 function runCommand(command, cwd, signal, timeoutMs = COMMAND_TIMEOUT, { keyboard = false } = {}) {
   return new Promise(resolve => {
-    const proc = spawn(SHELL.exe, SHELL.args(command), { cwd, env: toolchain.commandEnv(cleanEnv()), windowsHide: true, stdio: [keyboard ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const proc = spawn(SHELL.exe, SHELL.args(command), { cwd, env: toolchain.commandEnv(cleanEnv()), windowsHide: true, detached: process.platform !== 'win32', stdio: [keyboard ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     let out = '';
     let timedOut = false;
     const add = d => { out += d; if (out.length > 200000) out = out.slice(-100000); };
     proc.stdout.on('data', add);
     proc.stderr.on('data', add);
-    const kill = () => execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+    // the shell and everything it started: a process group on Linux, a process tree on Windows
+    const kill = () => {
+      if (process.platform === 'win32') return void execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, () => {});
+      try { process.kill(-proc.pid, 'SIGKILL'); } catch {}
+    };
     const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
     signal.addEventListener('abort', kill);
     proc.on('error', err => { out += String(err.message); });
@@ -377,7 +382,7 @@ function collapseRepeats(out) {
     i = j;
   }
   const hint = maxRun > 30
-    ? '\n[Hatch: the program printed the same line over and over, so it loops forever once its input runs out or is invalid. Make it exit when reading input fails (C++: if (!(std::cin >> guess)) return 0;).]'
+    ? '\n[Dinos ASW: the program printed the same line over and over, so it loops forever once its input runs out or is invalid. Make it exit when reading input fails (C++: if (!(std::cin >> guess)) return 0;).]'
     : '';
   return kept.join('\n') + hint;
 }
@@ -399,7 +404,7 @@ function isRunaway(raw) {
   return lines.length >= 25 && new Set(lines).size <= 3;
 }
 
-// Commands copied from elsewhere (often a team lead's task) that don't work in Hatch's shell:
+// Commands copied from elsewhere (often a team lead's task) that don't work in Dinos ASW's shell:
 // "call vcvars64.bat && cl ..." (Visual C++ is already set up here) and a bare "game.exe"
 // (bash only runs programs in the current folder as ./game.exe).
 function fixShellCommand(command, cwd) {
@@ -528,7 +533,7 @@ async function compactIfNeeded(ctx, history, system, numCtx) {
 
 // ---------- the turn ----------
 
-// Builds/checks the whole project the way Hatch does: { ok, output } or null when there's nothing to check.
+// Builds/checks the whole project the way Dinos ASW does: { ok, output } or null when there's nothing to check.
 export async function verifyProject(cwd, signal) {
   await toolchain.ready;
   const cmds = [];
@@ -622,7 +627,7 @@ export async function run(ctx) {
 
   const newCard = (name, input) => ctx.addItem({ type: 'tool', id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, input, status: 'running' });
 
-  // Hatch builds/checks the code itself, the way a careful engineer would before saying it's done.
+  // Dinos ASW builds/checks the code itself, the way a careful engineer would before saying it's done.
   const autoCheck = async () => {
     const cmds = [];
     const cpp = sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i);
@@ -641,14 +646,14 @@ export async function run(ctx) {
     activity('Checking the build');
 
     for (const command of cmds) {
-      const idx = newCard('Bash', { command, description: 'Hatch check' });
+      const idx = newCard('Bash', { command, description: 'Dinos ASW check' });
       const r = await runCommand(command, chat.cwd, ctx.signal);
       ctx.updateItem(idx, { status: r.code === 0 ? 'done' : 'error', result: r.out.slice(0, 8000) });
       if (r.code !== 0) {
         turn.failedBuilds++;
         turn.failStreak++;
         const focus = focusErrors(r.out, chat.cwd);
-        return { ok: false, message: `Hatch built your code to check it, and it failed:\n<result of="run" exit="${r.code}">\n$ ${command}\n${clipOut(r.out)}\n</result>\n${focus}\n\nFix these errors, then build again.${turn.failStreak >= 2 ? REWRITE_HINT(turn.failStreak) : ''}` };
+        return { ok: false, message: `Dinos ASW built your code to check it, and it failed:\n<result of="run" exit="${r.code}">\n$ ${command}\n${clipOut(r.out)}\n</result>\n${focus}\n\nFix these errors, then build again.${turn.failStreak >= 2 ? REWRITE_HINT(turn.failStreak) : ''}` };
       }
     }
     turn.failStreak = 0;
@@ -662,7 +667,7 @@ export async function run(ctx) {
     let status = '';
     if (turn.codeChanged && !turn.verified) {
       const check = await autoCheck();
-      if (check) status = check.ok ? ' Hatch built the final version and it works.' : ' Hatch built the final version and it doesn\'t build yet.';
+      if (check) status = check.ok ? ' Dinos ASW built the final version and it works.' : ' Dinos ASW built the final version and it doesn\'t build yet.';
     } else if (turn.codeChanged) {
       status = ' The last version builds fine.';
     }
@@ -677,7 +682,7 @@ export async function run(ctx) {
 
   // Stopping right after </run> makes the model wait for the real output instead of inventing it.
   // Ollama also applies stop words to a model's hidden thinking, where it often plans the exact tag
-  // (leaving an empty reply), so for thinking models Hatch cuts the reply itself (see the stream loop).
+  // (leaving an empty reply), so for thinking models Dinos ASW cuts the reply itself (see the stream loop).
   // Thinking makes a slow model much slower; helpers get exact tasks from their lead, so by default
   // only a model working on its own thinks (Settings > Local models).
   const thinks = (await vision.modelCaps(ctx.model)).includes('thinking');
@@ -738,7 +743,7 @@ export async function run(ctx) {
             steps = steps.map(s => (newlyDone.includes(s) ? { ...s, status: 'pending' } : { ...s, status: s.status === 'in_progress' ? 'pending' : s.status }));
             const next = steps.find(s => s.status === 'pending');
             if (next) next.status = 'in_progress';
-            results.push(`You marked "${newlyDone.map(s => s.content).join('", "')}" as done, but nothing changed since your last plan (no code written, no check run). Hatch left ${newlyDone.length === 1 ? 'it' : 'them'} unchecked. Do the work with <file> or <edit>, build it, and only then mark it done.`);
+            results.push(`You marked "${newlyDone.map(s => s.content).join('", "')}" as done, but nothing changed since your last plan (no code written, no check run). Dinos ASW left ${newlyDone.length === 1 ? 'it' : 'them'} unchecked. Do the work with <file> or <edit>, build it, and only then mark it done.`);
             needsReply = true;
             replyFails++;
           }
@@ -807,9 +812,9 @@ export async function run(ctx) {
           // every quote written as \" (copied from JSON somewhere): the shell would see literal quotes
           if (asked.includes('\\"') && !/(^|[^\\])"/.test(asked)) asked = asked.replace(/\\"/g, '"');
           const shellOk = fixShellCommand(asked, chat.cwd);
-          if (shellOk !== asked) results.push(`(Hatch ran it as: ${shellOk}. Visual C++ is already set up in your commands, and programs in this folder run as ./name.exe.)`);
+          if (shellOk !== asked) results.push(`(Dinos ASW ran it as: ${shellOk}. Visual C++ is already set up in your commands, and programs in this folder run as ./name.exe.)`);
           const command = fixRaylibBuild(shellOk, chat.cwd);
-          if (command !== shellOk) results.push('(Hatch added the build flags raylib needs to your command.)');
+          if (command !== shellOk) results.push('(Dinos ASW added the build flags raylib needs to your command.)');
           const isProgram = PROGRAM_RUN.test(command) && !CHECK_CMD.test(command.replace(/\b(python|py|node)\s+\S+\.(py|m?js)/gi, ''));
           const timeoutMs = attrs.timeout ? Math.min(180, Math.max(1, Number(attrs.timeout) || 5)) * 1000
             : isProgram ? PROGRAM_TIMEOUT : COMMAND_TIMEOUT;
@@ -826,7 +831,7 @@ export async function run(ctx) {
           const ok = r.code === 0 || quickRun;
           const waiting = quickRun && /[:?>]\s*$/.test(r.out.split('\n').pop() || '');
           const out = quickRun
-            ? `${clipOut(r.out)}\n[${waiting ? 'It started fine and is waiting for the player to type' : `Still running after ${timeoutMs / 1000}s, so it started fine`}. Hatch stopped it. Nobody can type into it from here: to test input, pipe answers in (printf '50\\n25\\n' | ./game.exe). The user plays it with <open>.]`
+            ? `${clipOut(r.out)}\n[${waiting ? 'It started fine and is waiting for the player to type' : `Still running after ${timeoutMs / 1000}s, so it started fine`}. Dinos ASW stopped it. Nobody can type into it from here: to test input, pipe answers in (printf '50\\n25\\n' | ./game.exe). The user plays it with <open>.]`
             : r.timedOut ? `${r.out}\n[stopped after ${timeoutMs / 1000}s]` : r.out;
           ctx.updateItem(idx, { status: ok ? 'done' : 'error', result: out.slice(0, 8000) });
           const isBuild = CHECK_CMD.test(command);
@@ -898,7 +903,7 @@ export async function run(ctx) {
           const shot = await preview.capture(abs, PREVIEW_DIR);
           ctx.updateItem(idx, { input: { file_path: abs, image: shot.image } });
           const notes = [];
-          if (shot.colors) notes.push(`Measured by Hatch (reliable): ${shot.size.width}x${shot.size.height} pixels, main colors: ${shot.colors}.`);
+          if (shot.colors) notes.push(`Measured by Dinos ASW (reliable): ${shot.size.width}x${shot.size.height} pixels, main colors: ${shot.colors}.`);
           if (shot.blank) notes.push('The screenshot is almost one solid color, so nothing may be drawn.');
           if (shot.errors.length) notes.push(`Errors in the page:\n${shot.errors.join('\n')}`);
           let seen;
@@ -1120,12 +1125,12 @@ export async function run(ctx) {
     }
     if (cutOff === 'fails') {
       ctx.addItem({ type: 'note', text: 'Stopped a reply after several failed steps' });
-      results.push('(Hatch stopped your reply because several steps in a row failed. Read the errors above, then try a different approach, for example rewrite the whole file with <file>.)');
+      results.push('(Dinos ASW stopped your reply because several steps in a row failed. Read the errors above, then try a different approach, for example rewrite the whole file with <file>.)');
       needsReply = true;
     } else if (cutOff === 'runaway') {
       ctx.addItem({ type: 'note', text: 'Stopped a reply that was repeating itself' });
       raw = raw.slice(0, 3000);
-      results.push('(Your last reply started repeating the same lines, so Hatch stopped it. Don\'t copy program output into your reply.)');
+      results.push('(Your last reply started repeating the same lines, so Dinos ASW stopped it. Don\'t copy program output into your reply.)');
       needsReply = true;
     } else if (cutOff === 'length') {
       results.push('(Your reply hit the length limit and was cut off. Keep replies shorter: one or two files at a time.)');
@@ -1142,7 +1147,7 @@ export async function run(ctx) {
       await act(c.tag, c.attrs, body, idx);
     }
     if (!calls.length) await flushLoose();
-    if (looseSaved) results.push('(Hatch saved the code from your ``` blocks as files. Next time put files in <file> tags and commands in <run> tags.)');
+    if (looseSaved) results.push('(Dinos ASW saved the code from your ``` blocks as files. Next time put files in <file> tags and commands in <run> tags.)');
     store.localHistory = history;
 
     // ---------- decide what happens next ----------

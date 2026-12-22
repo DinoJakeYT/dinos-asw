@@ -1,9 +1,10 @@
-// Hatch: a desktop chat app where each chat can use a different AI (Claude, ChatGPT,
+// Dinos ASW: a desktop chat app where each chat can use a different AI (Claude, ChatGPT,
 // Gemini, OpenRouter, a custom endpoint or local Ollama models) and shows the AI's
 // work as it builds things in the chat's own project folder.
 import {
   APP_DIR, CHATS_DIR, PROJECTS_DIR, ICON, NODE_EXE, PERMISSIONS,
   settings, saveSettings, setKey, keyHint, parseModel, engineFor, migrateFromClaude2, PROVIDERS,
+  ACCOUNT_BASES, baseOf, accountDir, syncAccounts, WIN, which,
 } from './lib/config.mjs';
 import { app, BrowserWindow, ipcMain, shell, dialog, Menu, powerSaveBlocker, Notification } from 'electron';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ import * as skills from './lib/skills.mjs';
 import * as libs from './lib/libs.mjs';
 import * as overnight from './lib/overnight.mjs';
 import * as teams from './lib/teams.mjs';
+import * as plugins from './lib/plugins.mjs';
 import * as checkpoints from './lib/checkpoints.mjs';
 import * as localModels from './lib/models.mjs';
 import * as updater from './lib/updater.mjs';
@@ -30,14 +32,14 @@ import * as agyEngine from './engines/agy.mjs';
 import * as localEngine from './engines/local.mjs';
 
 const ENGINES = { claude: claudeEngine, codex: codexEngine, gemini: geminiEngine, agy: agyEngine, local: localEngine };
-const NO_HATCH_TOOLS = ['gemini'];   // the Gemini CLI can't be given Hatch's own tools (delegate, propose_skill, create_team)
+const NO_HATCH_TOOLS = ['gemini'];   // the Gemini CLI can't be given Dinos ASW's own tools (delegate, propose_skill, create_team)
 const MAX_RESULT_CHARS = 8000;
 
 // The installed app's id must match its installer's shortcuts for notifications: keep it the same as
 // build.appId in package.json (the installer leaves the "build" part out of the copy it installs).
 const PKG = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
-const APP_ID = app.isPackaged ? 'com.dinojakeyt.hatch' : 'Hatch';
-app.setAppUserModelId(APP_ID);
+const APP_ID = app.isPackaged ? 'com.dinojakeyt.hatch' : 'Dinos ASW';
+if (WIN) app.setAppUserModelId(APP_ID);
 if (!app.requestSingleInstanceLock()) app.quit();
 migrateFromClaude2();
 
@@ -65,13 +67,13 @@ function loadChat(id) {
     const chat = JSON.parse(fs.readFileSync(chatFile(id), 'utf8'));
     chat.sessions ||= {};
     chat.permission ||= settings.defaultPermission;
-    // nothing is running right after loading: Hatch was closed mid-step last time
+    // nothing is running right after loading: Dinos ASW was closed mid-step last time
     for (const it of chat.items) {
       if (it.type === 'tool' && it.status === 'running') it.status = 'stopped';
       if (it.perm?.status === 'pending') it.perm.status = 'denied';
     }
     if (chat.overnight && ['running', 'finishing'].includes(chat.overnight.status)) chat.overnight.status = 'stopped';
-    for (const it of chat.items) if (it.queued) delete it.queued;   // messages that were waiting when Hatch closed
+    for (const it of chat.items) if (it.queued) delete it.queued;   // messages that were waiting when Dinos ASW closed
     chat.inbox = [];
     chats.set(id, chat);
     return chat;
@@ -181,6 +183,7 @@ function carryOver(chat) {
 function sessionKey(provider) {
   const engine = engineFor(provider);
   if (engine === 'local') return 'hatch-local';
+  if (PROVIDERS[provider].base) return `${engine}:${provider}`;   // each account has its own sessions
   if (engine !== 'claude') return engine;
   return provider === 'sub' || provider === 'api' ? 'claude' : provider;
 }
@@ -208,7 +211,7 @@ function patchItem(chat, index, patch) {
 }
 
 // ---------- messages sent while the AI works ----------
-// They wait in the chat's inbox. Claude gets them after its next step (a hook), Hatch's local agent at
+// They wait in the chat's inbox. Claude gets them after its next step (a hook), Dinos ASW's local agent at
 // its next round, and anything still waiting when the turn ends starts the next turn.
 
 function takeInbox(chat) {
@@ -228,17 +231,21 @@ const steerNote = texts => [
 // team helper doing a task for the lead. No user bubble, the caller owns the running state, and
 // errors are thrown back to it. userIdx: the user's message this turn answers, when it's already shown.
 async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
+  // a message a plugin sent runs read-only, whatever the chat allows
+  const fromPlugin = !session && chat.pluginText === text;
+  if (!session) delete chat.pluginText;
   const helper = session?.helper || null;
   const team = helper ? null : teams.teamFor(chat);
   if (team) chat.model = team.lead;
   const { provider, model } = parseModel(helper ? helper.model : chat.model);
   const engineName = engineFor(provider);
   const engine = ENGINES[engineName];
+  if (!session) plugins.emit('turn-start', { chatId: chat.id, title: chat.title, text });
   // helpers keep their own conversation per chat, apart from the lead's
   const key = helper ? `team:${helper.name}:${sessionKey(provider)}` : sessionKey(provider);
   const history = helper || chat.sessions[key] ? '' : carryOver(chat);
   const label = helper ? { agent: helper.name, agentModel: helper.model } : team ? { agent: 'Lead', agentModel: team.lead } : null;
-  const leads = team && !NO_HATCH_TOOLS.includes(engineName);   // Gemini can't be given the delegate tool
+  const leads = team && !fromPlugin && !NO_HATCH_TOOLS.includes(engineName);   // helpers would run with the chat's own permissions   // Gemini can't be given the delegate tool
   const start = chat.items.length;
   const who = label?.agent || '';                  // whose line this is in the activity bar
   const activityNow = status => setActivity(chat.id, who, helper ? helper.model : chat.model, status);
@@ -294,14 +301,15 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   // report, since it would only compete with its helpers for the GPU.
   const background = provider !== 'local';
   const parent = { abort, overnight: !!session?.overnight, background };
-  const canPropose = !helper && !NO_HATCH_TOOLS.includes(engineName);   // Gemini can't be given Hatch's tools
+  const canPropose = !helper && !NO_HATCH_TOOLS.includes(engineName);   // Gemini can't be given Dinos ASW's tools
   const readyModels = canPropose && engineName !== 'local' ? (await phoneModels()).filter(m => !m.team) : [];
   const ctx = {
     chat, provider, model,
     overnight: !!session?.overnight,
     helper: !!helper,
     noEdits: helper?.canEdit === false,   // a reviewer: may read, build and run, but not change files
-    permission: PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission,
+    fromPlugin,
+    permission: fromPlugin ? 'readonly' : PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission,
     text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}` : `${aside}${text}`,
     instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
       + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : ''),
@@ -342,7 +350,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       const out = [];
       for (const [i, h] of list.entries()) {
         const model = String(h?.model || '').trim();
-        if (!ok.has(model)) return { ok: false, text: `"${model}" isn't a model Hatch can use right now. Pick helper models from the list in your instructions.` };
+        if (!ok.has(model)) return { ok: false, text: `"${model}" isn't a model Dinos ASW can use right now. Pick helper models from the list in your instructions.` };
         let n = String(h.name || '').trim().replace(/["<>]/g, '') || `Helper ${i + 1}`;
         while (seen.has(n.toLowerCase())) n += ' 2';
         seen.add(n.toLowerCase());
@@ -380,7 +388,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     },
     setSession: id => { if (id) chat.sessions[key] = id; },
     reportUsage: t => { usage.recordTurn(provider, t); send('usage:changed'); },
-    noteRateLimit: info => { usage.noteClaudeRateLimit(info); send('usage:changed'); },
+    noteRateLimit: info => { usage.noteClaudeRateLimit(info, provider); send('usage:changed'); },
     fail: (message, { replacesLastReply } = {}) => {
       reported = true;
       if (usage.noteError(provider, message)) send('usage:changed');
@@ -395,6 +403,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   };
 
   try {
+    ctx.pluginTools = NO_HATCH_TOOLS.includes(engineName) || engineName === 'local' ? [] : pluginTools(chat, ctx);
     let result = await engine.run(ctx);
     // the lead finished its turn while helpers are still working: wait for them, then let it check their work
     while (ctx.team?.background && !abort.signal.aborted && jobsPending(chat)) {
@@ -430,6 +439,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       teamJobs.delete(chat.id);
       clearActivity(chat.id);
       emit(chat.id, { kind: 'status', running: false });
+      const reply = chat.items.slice(start).filter(i => i.type === 'assistant').map(i => i.text).join('\n\n');
+      plugins.emit('turn-end', { chatId: chat.id, title: chat.title, reply });
       // messages that arrived too late for this turn start the next one
       if (chat.inbox?.length) {
         const queued = chat.inbox.splice(0);
@@ -551,7 +562,7 @@ function startJob(chat, team, name, task, parent) {
   });
   return {
     ok: true,
-    text: `Job ${job.id} started: ${helper.name} is working on it now. Keep working on other parts (not the files you gave ${helper.name}). Call wait_for_helpers when you need the reports; if you finish first, Hatch waits for your helpers and then gives you their reports.`,
+    text: `Job ${job.id} started: ${helper.name} is working on it now. Keep working on other parts (not the files you gave ${helper.name}). Call wait_for_helpers when you need the reports; if you finish first, Dinos ASW waits for your helpers and then gives you their reports.`,
   };
 }
 
@@ -574,7 +585,7 @@ async function startOvernight(chat, { goal, until }) {
   runs.set(chat.id, { abort, overnight: true });
   emit(chat.id, { kind: 'status', running: true });
   pushItem(chat, { type: 'user', text: goal, model: chat.model });
-  pushItem(chat, { type: 'note', text: `Working overnight until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Hatch keeps the PC awake and saves a checkpoint after every working build.` });
+  pushItem(chat, { type: 'note', text: `Working overnight until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Dinos ASW keeps the PC awake and saves a checkpoint after every working build.` });
   const blocker = powerSaveBlocker.start('prevent-app-suspension');
   const { model } = parseModel(chat.model);
 
@@ -600,7 +611,7 @@ async function startOvernight(chat, { goal, until }) {
     saveChat(chat);
     emit(chat.id, { kind: 'status', running: false });
     if (Notification.isSupported()) {
-      const n = new Notification({ title: 'Hatch: overnight work finished', body: chat.title, icon: ICON });
+      const n = new Notification({ title: 'Dinos ASW: overnight work finished', body: chat.title, icon: ICON });
       n.on('click', () => { win?.show(); win?.focus(); send('open-chat', chat.id); });
       n.show();
     }
@@ -620,7 +631,7 @@ ipcMain.handle('overnight:start', (_e, { chatId, goal, until, model, cwd }) => {
   }
   if (runs.has(chat.id)) return { error: 'This chat is busy.' };
   if (model) chat.model = model;
-  if (engineFor(parseModel(chat.model).provider) !== 'local') return { error: 'Overnight work is for local models (with Hatch tools).' };
+  if (engineFor(parseModel(chat.model).provider) !== 'local') return { error: 'Overnight work is for local models (with Dinos ASW tools).' };
   saveChat(chat);
   startOvernight(chat, { goal, until });
   return { chatId: chat.id, chat: { ...chat, running: true } };
@@ -743,7 +754,7 @@ function runnables(cwd) {
     try { names = fs.readdirSync(path.join(cwd, sub)); } catch { continue; }
     for (const name of names) {
       const abs = path.join(cwd, sub, name);
-      const kind = /\.exe$/i.test(name) ? 'program' : !sub && /\.html?$/i.test(name) ? 'page' : !sub && /\.py$/i.test(name) ? 'python' : null;
+      const kind = (WIN ? /\.exe$/i.test(name) : isElf(abs)) ? 'program' : !sub && /\.html?$/i.test(name) ? 'page' : !sub && /\.py$/i.test(name) ? 'python' : null;
       if (!kind) continue;
       try {
         const st = fs.statSync(abs);
@@ -755,6 +766,27 @@ function runnables(cwd) {
     }
   }
   return out.sort((a, b) => b.mtime - a.mtime).slice(0, 12);
+}
+
+function isElf(abs) {
+  try {
+    if (/\.(so|o|a)(\.|$)/i.test(abs) || !(fs.statSync(abs).mode & 0o111)) return false;
+    const buf = Buffer.alloc(4);
+    const fd = fs.openSync(abs, 'r');
+    fs.readSync(fd, buf, 0, 4, 0);
+    fs.closeSync(fd);
+    return buf.toString('latin1') === '\x7fELF';
+  } catch {
+    return false;
+  }
+}
+
+// Linux: run it in a terminal window that stays open, or directly when there's no known terminal.
+function playLinux(command, args, cwd) {
+  const script = '"$0" "$@"; echo; read -r -p "Press Enter to close."';
+  const found = [['x-terminal-emulator', '-e'], ['gnome-terminal', '--'], ['konsole', '-e'], ['xfce4-terminal', '-x'], ['xterm', '-e']].find(([t]) => which(t));
+  const [exe, rest] = found ? [found[0], [found[1], 'bash', '-c', script, command, ...args]] : [command, args];
+  spawn(exe, rest, { cwd, detached: true, stdio: 'ignore' }).unref();
 }
 
 // 2 = a window program, 3 = a console program (read from the .exe's header)
@@ -789,7 +821,8 @@ ipcMain.handle('project:play', async (_e, id, name) => {
   // console programs get a window that stays open, so their output can be read
   const inConsole = cmd => spawn('cmd.exe', ['/d', '/s', '/c', `start "${path.basename(abs)}" /D "${dir}" cmd /k ${cmd}`],
     { windowsVerbatimArguments: true, detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  if (target.kind === 'python') inConsole(`python "${abs}"`);
+  if (!WIN) playLinux(target.kind === 'python' ? 'python3' : abs, target.kind === 'python' ? [abs] : [], dir);
+  else if (target.kind === 'python') inConsole(`python "${abs}"`);
   else if (exeSubsystem(abs) === 2) spawn(abs, [], { cwd: dir, detached: true, stdio: 'ignore' }).unref();
   else inConsole(`"${abs}"`);
   return { ok: true };
@@ -846,13 +879,15 @@ async function ollamaModels() {
 const loginCache = { sub: null, chatgpt: null, agy: null };
 
 async function refreshLogins() {
-  [loginCache.sub, loginCache.chatgpt, loginCache.agy] = await Promise.all(['sub', 'chatgpt', 'agy'].map(p => signin.status(p)));
+  const ids = ['sub', 'chatgpt', 'agy', ...(settings.accounts || []).map(a => a.id)];
+  await Promise.all(ids.map(async id => { loginCache[id] = await signin.status(id); }));
 }
 
 ipcMain.handle('connections:get', async (_e, { refresh = false } = {}) => {
   if (refresh || !loginCache.sub) await refreshLogins();
   return {
     logins: loginCache,
+    accounts: settings.accounts || [],
     keys: Object.fromEntries(['anthropic', 'openai', 'gemini', 'openrouter', 'custom'].map(k => [k, keyHint(k)])),
     ollama: await ollamaModels(),
     nodeOk: !!NODE_EXE,
@@ -870,6 +905,28 @@ ipcMain.handle('agy:install', async () => {
   loginCache.agy = await signin.status('agy');
   return { ...r, status: loginCache.agy };
 });
+ipcMain.handle('accounts:add', async (_e, base, name) => {
+  if (!ACCOUNT_BASES.includes(base)) return { error: 'Extra accounts work with Claude and ChatGPT sign-ins.' };
+  const label = String(name || '').trim().replace(/["<>:()]/g, '').slice(0, 24) || `Account ${(settings.accounts || []).filter(a => a.base === base).length + 2}`;
+  const account = { id: `${base}_${crypto.randomBytes(3).toString('hex')}`, base, name: label };
+  settings.accounts = [...(settings.accounts || []), account];
+  saveSettings();
+  syncAccounts();
+  loginCache[account.id] = { signedIn: false };
+  return { account, accounts: settings.accounts };
+});
+
+ipcMain.handle('accounts:remove', async (_e, id) => {
+  if (!settings.accounts?.some(a => a.id === id)) return { accounts: settings.accounts || [] };
+  await signin.signOut(id);
+  settings.accounts = settings.accounts.filter(a => a.id !== id);
+  saveSettings();
+  syncAccounts();
+  delete loginCache[id];
+  try { fs.rmSync(accountDir(id), { recursive: true, force: true }); } catch {}
+  return { accounts: settings.accounts };
+});
+
 ipcMain.handle('auth:browser', () => signin.openInBrowser());
 ipcMain.handle('auth:cancel', () => signin.cancel());
 ipcMain.handle('auth:signout', async (_e, provider) => {
@@ -967,6 +1024,43 @@ function decideSkill(chatId, index, decision, edited) {
 }
 ipcMain.handle('skills:open', () => shell.openPath(skills.SKILLS_DIR));
 
+ipcMain.handle('plugins:list', () => plugins.list());
+ipcMain.handle('plugins:set', (_e, id, on) => plugins.setEnabled(String(id), !!on));
+ipcMain.handle('plugins:reload', () => plugins.reload());
+ipcMain.handle('plugins:examples', () => plugins.addExamples());
+ipcMain.handle('plugins:open', () => shell.openPath(plugins.PLUGINS_DIR));
+
+// Plugin tools for one turn. Claude asks permission through its own check; for Codex and Gemini, which
+// run Dinos ASW's tools without asking, "approve" does the asking.
+function pluginTools(chat, ctx) {
+  const readOnlyTurn = ctx.permission === 'readonly' || ctx.noEdits;
+  return plugins.tools().filter(t => t.readOnly || !readOnlyTurn).map(t => ({
+    ...t,
+    approve: async args => t.readOnly || ctx.permission === 'always' || ctx.permission === 'full'
+      || ctx.askPermission(t.name, args, `plugin-${crypto.randomUUID()}`, ctx.signal),
+    call: async args => {
+      try {
+        const out = await t.run(args || {}, { chatId: chat.id, cwd: chat.cwd });
+        return { ok: true, text: typeof out === 'string' ? out : JSON.stringify(out ?? 'Done.') };
+      } catch (err) {
+        return { ok: false, text: String(err?.message || err) };
+      }
+    },
+  }));
+}
+
+function sendFromPlugin({ text, chatId } = {}) {
+  const message = String(text || '').trim();
+  if (!message) throw new Error('A message needs some text.');
+  const chat = chatId && loadChat(chatId);
+  if (chatId && !chat) throw new Error('There is no chat with that id.');
+  // while an AI works, a message would join its turn with the chat's own permissions: wait instead
+  if (chat && runs.has(chat.id)) throw new Error('That chat is busy. Try again when it has finished.');
+  if (chat) chat.pluginText = message;
+  const r = sendToChat({ chatId: chat?.id || null, text: message, permission: chat ? undefined : 'readonly' });
+  return { chatId: r.chatId };
+}
+
 // An AI's team proposal in a chat: approve it (this chat becomes a team chat, the AI leads) or decline it.
 ipcMain.handle('teams:decide', (_e, chatId, index, decision) => {
   const chat = loadChat(chatId);
@@ -1033,7 +1127,7 @@ function createWindow() {
     height: 840,
     minWidth: 820,
     minHeight: 560,
-    title: 'Hatch',
+    title: 'Dinos ASW',
     icon: ICON,
     backgroundColor: '#14181a',
     show: false,
@@ -1043,12 +1137,12 @@ function createWindow() {
       sandbox: true,
     },
   });
-  // so a pinned taskbar button relaunches Hatch instead of bare Electron (when running from source)
-  win.setAppDetails({
+  // so a pinned taskbar button relaunches Dinos ASW instead of bare Electron (when running from source)
+  if (WIN) win.setAppDetails({
     appId: APP_ID,
     appIconPath: ICON,
     relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${APP_DIR}"`,
-    relaunchDisplayName: 'Hatch',
+    relaunchDisplayName: 'Dinos ASW',
   });
   win.once('ready-to-show', () => win.show());
   // closing the window would end overnight work, so check first
@@ -1056,8 +1150,8 @@ function createWindow() {
     if (![...runs.values()].some(r => r.overnight)) return;
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning', buttons: ['Keep working', 'Stop and close'], defaultId: 0, cancelId: 0,
-      title: 'Overnight work is running', message: 'Hatch is working overnight. Closing it stops the work.',
-      detail: 'You can minimize Hatch instead; it keeps working in the background.',
+      title: 'Overnight work is running', message: 'Dinos ASW is working overnight. Closing it stops the work.',
+      detail: 'You can minimize Dinos ASW instead; it keeps working in the background.',
     });
     if (choice === 0) e.preventDefault();
   });
@@ -1095,6 +1189,11 @@ async function phoneModels() {
   if (loginCache.sub?.signedIn) out.push(...CLAUDE_CHOICES.map(([m, l]) => ({ value: `sub:${m}`, label: `Claude ${l}` })));
   if (keyHint('anthropic')) out.push(...CLAUDE_CHOICES.slice(1).map(([m, l]) => ({ value: `api:${m}`, label: `Claude API ${l}` })));
   if (loginCache.chatgpt?.signedIn) out.push({ value: 'chatgpt:', label: 'ChatGPT' });
+  for (const a of settings.accounts || []) {
+    if (!loginCache[a.id]?.signedIn) continue;
+    if (a.base === 'sub') out.push(...CLAUDE_CHOICES.map(([m, l]) => ({ value: `${a.id}:${m}`, label: `Claude (${a.name}) ${l}` })));
+    else out.push({ value: `${a.id}:`, label: `ChatGPT (${a.name})` });
+  }
   if (keyHint('openai')) out.push({ value: 'openai:', label: 'OpenAI' });
   if (loginCache.agy?.signedIn) out.push({ value: 'agy:', label: 'Gemini (subscription)' });
   if (keyHint('gemini') && NODE_EXE) out.push({ value: 'gemini:', label: 'Gemini' });
@@ -1159,5 +1258,9 @@ app.whenReady().then(() => {
   createWindow();
   updater.start(status => send('update:status', status));
   remote.init(phoneApi, () => send('remote:changed'));
+  plugins.init({
+    sendMessage: sendFromPlugin,
+    listChats: () => listChats().map(c => ({ id: c.id, title: c.title, model: c.model, updatedAt: c.updatedAt })),
+  });
 });
 app.on('window-all-closed', () => app.quit());

@@ -1,7 +1,7 @@
 // OpenAI Codex engine: ChatGPT sign-in or an OpenAI API key.
 // Codex can't pause to ask, so permissions map to its sandbox levels up front.
 import { Codex } from '@openai/codex-sdk';
-import { CODEX_EXE, getKey, cleanEnv } from '../lib/config.mjs';
+import { CODEX_EXE, getKey, cleanEnv, accountEnv, baseOf } from '../lib/config.mjs';
 import { MEMORY_DIR } from '../lib/memory.mjs';
 import { refreshCodexLimits } from '../lib/usage.mjs';
 import { codexServer } from '../lib/teams.mjs';
@@ -18,12 +18,12 @@ const STATUS = { in_progress: 'running', completed: 'done', failed: 'error' };
 
 export async function run(ctx) {
   const { chat, provider, model, permission } = ctx;
-  // leads get Hatch's own tools (delegate, propose_skill) from a small MCP server
-  const hatch = ctx.team || ctx.proposeSkill || ctx.createTeam ? await codexServer(ctx) : null;
+  // leads get Dinos ASW's own tools (delegate, propose_skill) from a small MCP server
+  const hatch = ctx.team || ctx.proposeSkill || ctx.createTeam || ctx.pluginTools?.length ? await codexServer(ctx) : null;
   const codex = new Codex({
     codexPathOverride: CODEX_EXE,
     apiKey: provider === 'openai' ? getKey('openai') || undefined : undefined,
-    env: cleanEnv(),
+    env: { ...cleanEnv(), ...accountEnv(provider) },
     config: { developer_instructions: ctx.instructions, ...(hatch ? { mcp_servers: { hatch: hatch.config } } : {}) },
   });
   const threadOptions = {
@@ -54,7 +54,7 @@ export async function run(ctx) {
     }
   } finally {
     hatch?.close();
-    if (provider === 'chatgpt') refreshCodexLimits();
+    if (baseOf(provider) === 'chatgpt') refreshCodexLimits(provider);
   }
 }
 

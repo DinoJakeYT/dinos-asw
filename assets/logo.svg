@@ -8,21 +8,46 @@
       <stop offset="0" stop-color="#fff8e8"/>
       <stop offset="1" stop-color="#f1d9a8"/>
     </linearGradient>
-    <clipPath id="egg">
-      <path d="M128 34C171 34 198 106 198 150C198 194 167 224 128 224C89 224 58 194 58 150C58 106 85 34 128 34Z"/>
-    </clipPath>
+    <linearGradient id="dino" x1="0.2" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#4ee3bd"/>
+      <stop offset="1" stop-color="#1f9c84"/>
+    </linearGradient>
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="58" fill="url(#tile)"/>
-  <path d="M128 34C171 34 198 106 198 150C198 194 167 224 128 224C89 224 58 194 58 150C58 106 85 34 128 34Z" fill="url(#shell)"/>
-  <g clip-path="url(#egg)" fill="#22a58e">
-    <circle cx="103" cy="86" r="11"/>
-    <circle cx="152" cy="96" r="8"/>
-    <circle cx="126" cy="64" r="5"/>
-    <circle cx="90" cy="184" r="13"/>
-    <circle cx="160" cy="180" r="10"/>
-    <circle cx="128" cy="204" r="6"/>
-    <circle cx="186" cy="150" r="7"/>
+
+  <!-- back spikes -->
+  <g fill="#ffd27a" stroke="#ffd27a" stroke-width="5" stroke-linejoin="round">
+    <path d="M86 80L70 90L85 101Z"/>
+    <path d="M83 107L66 119L83 129Z"/>
   </g>
-  <path d="M60 142L84 128L101 148L122 124L141 148L161 127L177 145L198 132" fill="none" stroke="#0a3533" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M203 40l6 15 15 6-15 6-6 15-6-15-15-6 15-6z" fill="#ffd27a"/>
+  <!-- baby dino: round head and snout -->
+  <path d="M82 170V104C82 68 106 50 136 50C160 50 176 60 190 72C204 82 208 96 204 108C199 123 181 126 165 124C166 138 174 150 176 170Z" fill="url(#dino)"/>
+  <ellipse cx="140" cy="88" rx="14" ry="16" fill="#06201f"/>
+  <circle cx="145" cy="82" r="5.5" fill="#fff8e8"/>
+  <circle cx="136" cy="95" r="2.5" fill="#fff8e8"/>
+  <ellipse cx="189" cy="90" rx="3.5" ry="4.5" fill="#0a3533"/>
+  <path d="M159 109C171 115 187 114 197 105" fill="none" stroke="#0a3533" stroke-width="5" stroke-linecap="round"/>
+  <ellipse cx="160" cy="98" rx="8" ry="5" fill="#ff9d8a" opacity="0.7"/>
+
+  <!-- piece of shell worn as a hat -->
+  <path d="M84 72C86 40 108 22 134 24C154 26 167 40 171 58L155 51L144 66L129 50L115 68L101 56Z" fill="url(#shell)" stroke="url(#shell)" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="115" cy="42" r="6" fill="#22a58e"/>
+  <circle cx="147" cy="42" r="4" fill="#22a58e"/>
+
+  <!-- lower shell -->
+  <path d="M60 144L84 130L101 150L122 126L141 150L161 129L177 147L196 134C198 140 198 145 198 150C198 194 167 224 128 224C89 224 58 194 58 150C58 148 59 146 60 144Z" fill="url(#shell)" stroke="url(#shell)" stroke-width="5" stroke-linejoin="round"/>
+  <g fill="#22a58e">
+    <circle cx="90" cy="184" r="13"/>
+    <circle cx="162" cy="180" r="10"/>
+    <circle cx="126" cy="203" r="6"/>
+    <circle cx="180" cy="160" r="5"/>
+  </g>
+  <!-- little hands holding the edge -->
+  <g fill="#35c4a3" stroke="#0a3533" stroke-width="3">
+    <rect x="70" y="133" width="30" height="22" rx="11"/>
+    <rect x="156" y="133" width="30" height="22" rx="11"/>
+  </g>
+  <path d="M80 146v8M90 146v8M166 146v8M176 146v8" fill="none" stroke="#0a3533" stroke-width="3" stroke-linecap="round"/>
+
+  <path d="M215 30l6 15 15 6-15 6-6 15-6-15-15-6 15-6z" fill="#ffd27a"/>
 </svg>

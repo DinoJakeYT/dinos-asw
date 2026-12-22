@@ -177,7 +177,7 @@ async function deleteGroup(g) {
 async function deleteChat(c) {
   const r = await confirmBox({
     title: 'Delete chat?',
-    text: `"${c.title}" will be removed from Hatch.`,
+    text: `"${c.title}" will be removed from Dinos ASW.`,
     yes: 'Delete',
     danger: true,
     checkbox: "Also move its project folder to the Recycle Bin",

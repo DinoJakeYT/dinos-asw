@@ -1,5 +1,5 @@
 // Command-line preview, so every AI engine (Claude, ChatGPT, Gemini...) can see what it built.
-//   "<Hatch>\node_modules\electron\dist\electron.exe" "<Hatch>\tools\preview.mjs" <file-or-url>
+//   "<Dinos ASW>\node_modules\electron\dist\electron.exe" "<Dinos ASW>\tools\preview.mjs" <file-or-url>
 // Prints the screenshot's path (plus any page errors); the AI then opens that PNG with its own image viewer.
 import { app } from 'electron';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { capture } from '../lib/preview.mjs';
 app.disableHardwareAcceleration();
 app.whenReady().then(async () => {
   const target = process.argv.slice(2).find(a => !a.startsWith('--'));
-  const outDir = path.join(app.getPath('appData'), 'Hatch', 'previews');
+  const outDir = path.join(app.getPath('appData'), 'Dinos ASW', 'previews');
   try {
     if (!target) throw new Error('Usage: preview.mjs <file.html | image | program.exe | http://url>');
     const r = await capture(/^https?:\/\//i.test(target) ? target : path.resolve(target), outDir);

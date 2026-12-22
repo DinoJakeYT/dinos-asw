@@ -2,6 +2,7 @@
 
 async function loadConnections(refresh = false) {
   state.conn = await api.connections({ refresh });
+  syncAccounts(state.conn.accounts);
   renderHeader();
   if ($('settings').open) renderSettingsAll();
 }

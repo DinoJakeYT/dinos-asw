@@ -1,0 +1,6 @@
+{
+  "name": "Local bridge",
+  "description": "Lets other programs on this PC send messages to Dinos ASW, and lets AIs post notes to a file they can watch.",
+  "version": "1.0.0",
+  "main": "index.mjs"
+}

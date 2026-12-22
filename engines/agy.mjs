@@ -9,15 +9,15 @@ import { codexServer } from '../lib/teams.mjs';
 
 // headless agy can't stop to ask, so "ask" works like "edits". Its "auto" mode runs commands in a sandbox
 // and refuses anything outside the project ("permission check failed for unsandboxed ..."), so "Always allow"
-// and "Full access" skip its permission checks instead, the way those two settings mean in Hatch.
+// and "Full access" skip its permission checks instead, the way those two settings mean in Dinos ASW.
 const MODE = { readonly: 'plan', ask: 'accept-edits', edits: 'accept-edits' };
 const SKIP = new Set(['always', 'full']);
 
-// agy tool names -> the card names Hatch already knows how to draw (unknown tools show as they are)
+// agy tool names -> the card names Dinos ASW already knows how to draw (unknown tools show as they are)
 function toCard(name = '', p = {}) {
   const file = p.Path || p.AbsolutePath || p.TargetFile || p.FilePath || p.file_path || p.path;
   switch (name) {
-    case 'call_mcp_tool': return { name: `mcp__${p.ServerName}__${p.ToolName}`, input: p.Arguments || {} };   // Hatch's own tools (delegate, create_team...)
+    case 'call_mcp_tool': return { name: `mcp__${p.ServerName}__${p.ToolName}`, input: p.Arguments || {} };   // Dinos ASW's own tools (delegate, create_team...)
     case 'run_command': return { name: 'Bash', input: { command: p.CommandLine || p.command } };
     case 'write_to_file':
     case 'write_file': return { name: 'Write', input: { file_path: file, content: p.CodeContent || p.content } };
@@ -37,7 +37,7 @@ function toCard(name = '', p = {}) {
 }
 
 // agy reads MCP servers from <project>/.agents/mcp_config.json (it has no per-run option for them).
-// Hatch adds its own server for the turn and puts the file back as it was afterwards. The bridge address
+// Dinos ASW adds its own server for the turn and puts the file back as it was afterwards. The bridge address
 // and token travel in the environment, never in the file.
 const configs = new Map();   // project folder -> { count, original } (turns can overlap in one folder)
 
@@ -71,7 +71,7 @@ const text = v => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v
 export async function run(ctx) {
   const { chat, model, permission } = ctx;
   const exe = findAgy();
-  if (!exe || !/\.exe$/i.test(exe)) {
+  if (!exe) {
     throw new Error('The Antigravity CLI (agy) is not installed. Install it from antigravity.google, then sign in under Settings > Accounts.');
   }
 
@@ -84,8 +84,8 @@ export async function run(ctx) {
     ...(resuming ? ['--conversation', ctx.sessionId] : []),
     ...(model ? ['--model', model] : [])];
 
-  // leads get Hatch's own tools (delegate, propose_skill, create_team) from the same small MCP server Claude and Codex use
-  const hatch = ctx.team || ctx.proposeSkill || ctx.createTeam ? await codexServer(ctx) : null;
+  // leads get Dinos ASW's own tools (delegate, propose_skill, create_team) from the same small MCP server Claude and Codex use
+  const hatch = ctx.team || ctx.proposeSkill || ctx.createTeam || ctx.pluginTools?.length ? await codexServer(ctx) : null;
   const undo = hatch ? addHatchServer(chat.cwd, hatch.config) : null;
   if (hatch) args.push('--settings', JSON.stringify({ permissions: { allow: ['mcp(hatch/*)'] } }));
 

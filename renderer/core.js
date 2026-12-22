@@ -1,4 +1,4 @@
-// Shared state and helpers for the Hatch window. Loaded first; the other scripts use these globals.
+// Shared state and helpers for the Dinos ASW window. Loaded first; the other scripts use these globals.
 const api = window.hatch;
 const $ = id => document.getElementById(id);
 
@@ -173,6 +173,23 @@ const PROVIDER_META = {
   local: { name: 'Local', sub: 'Ollama', av: 'local', engine: 'local' },
 };
 const PROVIDER_ORDER = ['sub', 'api', 'chatgpt', 'openai', 'agy', 'gemini', 'openrouter', 'custom', 'local'];
+const baseOf = p => PROVIDER_META[p]?.base || p;
+
+// Extra sign-ins of the same AI show up as providers of their own, next to the first one.
+function syncAccounts(list) {
+  for (const k of Object.keys(PROVIDER_META)) {
+    if (!PROVIDER_META[k].base) continue;
+    delete PROVIDER_META[k];
+    PROVIDER_ORDER.splice(PROVIDER_ORDER.indexOf(k), 1);
+  }
+  for (const a of list || []) {
+    const base = PROVIDER_META[a.base];
+    if (!base) continue;
+    PROVIDER_META[a.id] = { ...base, base: a.base, account: a.name, name: `${base.name} (${a.name})` };
+    const after = PROVIDER_ORDER.findLastIndex(p => baseOf(p) === a.base);
+    PROVIDER_ORDER.splice(after + 1, 0, a.id);
+  }
+}
 const CLAUDE_MODELS = [['', 'Default'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']];
 
 function splitModel(value) {
@@ -190,7 +207,7 @@ function providerName(p) {
 function modelLabel(value) {
   const { provider, model } = splitModel(value);
   const named = CLAUDE_MODELS.find(([m]) => m === model);
-  const m = !model ? 'Default' : named && PROVIDER_META[provider].engine === 'claude' && ['sub', 'api'].includes(provider)
+  const m = !model ? 'Default' : named && ['sub', 'api'].includes(baseOf(provider))
     ? named[1] : model.split('/').pop();
   return `${providerName(provider)} · ${m}`;
 }
@@ -209,7 +226,7 @@ function currentTeam() {
 function shortModel(value) {
   const { provider, model } = splitModel(value);
   const named = CLAUDE_MODELS.find(([m]) => m === model);
-  const m = named && ['sub', 'api'].includes(provider) ? named[1] : model.split('/').pop().replace(/:latest$/, '');
+  const m = named && ['sub', 'api'].includes(baseOf(provider)) ? named[1] : model.split('/').pop().replace(/:latest$/, '');
   return `${providerName(provider)}${m && m !== 'Default' ? ` ${m}` : ''}`;
 }
 
@@ -220,10 +237,10 @@ function currentPermission() {
 // Why a provider can't be used right now ('' when it's ready).
 function notReadyReason(provider) {
   const c = state.conn;
-  switch (provider) {
-    case 'sub': return c.logins.sub?.signedIn ? '' : 'signin';
-    case 'chatgpt': return c.logins.chatgpt?.signedIn ? '' : 'signin';
-    case 'agy': return c.logins.agy?.signedIn ? '' : 'signin';
+  switch (baseOf(provider)) {
+    case 'sub':
+    case 'chatgpt':
+    case 'agy': return c.logins[provider]?.signedIn ? '' : 'signin';
     case 'gemini': return !c.nodeOk ? 'node' : c.keys.gemini ? '' : 'key';
     case 'custom': return state.settings.custom?.baseUrl ? '' : 'key';
     case 'local': return c.ollama.ok ? '' : 'ollama';
