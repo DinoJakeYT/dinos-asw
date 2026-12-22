@@ -40,6 +40,7 @@
       "output": "dist"
     },
     "asar": false,
+    "npmRebuild": false,
     "files": [
       "main.mjs",
       "preload.cjs",
