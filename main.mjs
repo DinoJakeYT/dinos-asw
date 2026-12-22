@@ -25,6 +25,7 @@ import * as checkpoints from './lib/checkpoints.mjs';
 import * as localModels from './lib/models.mjs';
 import * as updater from './lib/updater.mjs';
 import * as remote from './lib/remote.mjs';
+import { phonePermission } from './lib/phone-access.mjs';
 import * as claudeEngine from './engines/claude.mjs';
 import * as codexEngine from './engines/codex.mjs';
 import * as geminiEngine from './engines/gemini.mjs';
@@ -401,6 +402,10 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       }
     },
   };
+
+  // the phone needs to know what a running turn may do
+  const running = !session && runs.get(chat.id);
+  if (running) running.permission = ctx.permission;
 
   try {
     ctx.pluginTools = NO_HATCH_TOOLS.includes(engineName) || engineName === 'local' ? [] : pluginTools(chat, ctx);
@@ -1231,7 +1236,13 @@ const phoneApi = {
     send: b => {
       const text = String(b.text || '').trim();
       if (!text) return { error: 'Type a message first.' };
-      const r = sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission: b.permission || undefined });
+      const chat = b.chatId ? loadChat(b.chatId) : null;
+      // a message sent while it works joins that turn, with that turn's permissions
+      if (chat && runs.has(chat.id) && [runs.get(chat.id).permission, chat.permission].includes('full')) {
+        return { error: 'This chat is working with full access. Send your message from the PC.' };
+      }
+      const permission = phonePermission(b.permission, chat?.permission, settings.defaultPermission);
+      const r = sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission });
       return { chatId: r.chatId, queued: !!r.queued };
     },
     stop: b => { runs.get(b.chatId)?.abort.abort(); },
