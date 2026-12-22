@@ -50,8 +50,11 @@ function modelName(value) {
   return `${names[p] || names[p.split('_')[0]] || p}${m ? ` ${m}` : ''}`;
 }
 
+// An AI's reply is untrusted: no data-* attributes, classes or ids (the app's own buttons are found by
+// them), and no buttons or forms, so a reply can't disguise something that acts when clicked.
+const SANITIZE = { ALLOW_DATA_ATTR: false, FORBID_TAGS: ['button', 'form', 'select', 'textarea', 'style'], FORBID_ATTR: ['class', 'style', 'id'] };
 function md(text) {
-  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }));
+  return DOMPurify.sanitize(marked.parse(text || '', { gfm: true, breaks: true }), SANITIZE);
 }
 DOMPurify.addHook('afterSanitizeAttributes', n => { if (n.tagName === 'A') { n.target = '_blank'; n.rel = 'noopener'; } });
 

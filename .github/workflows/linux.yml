@@ -17,6 +17,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Test the app on Linux
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb
+          xvfb-run -a npx electron --no-sandbox scripts/smoke.mjs
       - run: npx electron-builder --linux --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
@@ -25,6 +29,13 @@ jobs:
             dist/*.AppImage
             dist/*.tar.gz
             dist/latest-linux.yml
+      # the AppImage itself, started the way a user would (no extra options): it must still be running after 30s
+      - name: Start the AppImage
+        run: |
+          chmod +x dist/*.AppImage
+          code=0; HOME="$RUNNER_TEMP/home" timeout 30 xvfb-run -a dist/*.AppImage > appimage.log 2>&1 || code=$?
+          tail -20 appimage.log
+          test $code -eq 124
       - if: github.event_name == 'release'
         run: gh release upload "${{ github.event.release.tag_name }}" dist/*.AppImage dist/*.tar.gz dist/latest-linux.yml --clobber
         env:

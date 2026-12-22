@@ -681,6 +681,7 @@ $('teamNew').addEventListener('click', () => {
 async function loadPhone(status) {
   const s = status || await api.phoneStatus();
   $('phoneOn').checked = s.enabled;
+  $('phoneLan').checked = s.lan;
   $('phoneBox').hidden = !s.enabled;
   if (document.activeElement !== $('phonePort')) $('phonePort').value = s.port;
   if (document.activeElement !== $('phoneWeb')) $('phoneWeb').value = s.webUrl || '';
@@ -703,6 +704,7 @@ async function loadPhone(status) {
 }
 
 $('phoneOn').addEventListener('change', async () => loadPhone(await api.setPhone({ enabled: $('phoneOn').checked })));
+$('phoneLan').addEventListener('change', async () => loadPhone(await api.setPhone({ lan: $('phoneLan').checked })));
 $('phonePort').addEventListener('change', async () => loadPhone(await api.setPhone({ port: Number($('phonePort').value) })));
 $('phoneWeb').addEventListener('change', async () => {
   try { loadPhone(await api.setPhone({ webUrl: $('phoneWeb').value })); }

@@ -35,16 +35,22 @@ const COMMAND_TIMEOUT = 180000;
 const TAGS = ['plan', 'file', 'edit', 'run', 'read', 'list', 'open', 'remember', 'preview', 'template', 'skill', 'delegate', 'newskill'];
 const NO_CARD = ['plan', 'newskill'];   // these show up their own way (the plan list, a skill proposal)
 const CODE_EXT = /\.(c|cc|cpp|cxx|h|hpp|py|js|mjs|cjs|ts|cs|java|go|rs)$/i;
-const CHECK_CMD = /(^|[\s;&|(])(cl|g\+\+|gcc|clang\+\+|clang|cmake|msbuild|python|py|node|dotnet|javac|cargo|go|tsc|make|ninja)(\.exe)?(\s|$)/i;
-const RUNNABLE = /\.(exe|bat|cmd|ps1|vbs|msi|com|scr)$/i;
+const CHECK_CMD = /(^|[\s;&|(])(cl|g\+\+|gcc|clang\+\+|clang|cmake|msbuild|python3|python|py|node|dotnet|javac|cargo|go|tsc|make|ninja)(\.exe)?(\s|$)/i;
+// files that run when opened; on Linux also scripts, launchers and files without an ending
+const RUNNABLE = process.platform === 'win32' ? /\.(exe|bat|cmd|ps1|vbs|msi|com|scr)$/i : /(\.(sh|desktop|appimage|run|py)$)|(^|\/)[^./]+$/i;
 // running the program itself (not building it): may wait for input or never end, so it gets a short leash
-const PROGRAM_RUN = /(^|[;&|]\s*)(\.\/|start\s)|\.exe(\s|$)|(^|[;&|]\s*)(python|py)\s+(?!-m\s+(pip|py_compile))\S+\.py|(^|[;&|]\s*)node\s+(?!--check)\S+\.m?js/i;
+const PROGRAM_RUN = /(^|[;&|]\s*)(\.\/|start\s)|\.exe(\s|$)|(^|[;&|]\s*)(python3|python|py)\s+(?!-m\s+(pip|py_compile))\S+\.py|(^|[;&|]\s*)node\s+(?!--check)\S+\.m?js/i;
 const PROGRAM_TIMEOUT = 8000;
 
 const BASH = ['C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'].find(p => fs.existsSync(p));
 const SHELL = process.platform !== 'win32' ? { exe: 'bash', args: c => ['-c', c], name: 'bash' }
   : BASH ? { exe: BASH, args: c => ['-c', c], name: 'bash (Git Bash on Windows)' }
   : { exe: 'powershell.exe', args: c => ['-NoProfile', '-Command', c], name: 'PowerShell on Windows' };
+
+const unsafeNames = names => `These file names contain characters that aren't safe in a command, so nothing was checked. Rename them using only letters, numbers, spaces, - _ and .: ${names.join(', ')}`;
+
+// Linux programs have no .exe ending, so the instructions and examples shouldn't show one.
+const forThisSystem = text => (process.platform === 'win32' ? text : text.replace(/\b([\w-]+)\.exe\b/g, '$1'));
 
 function systemPrompt(cwd, instructions, chosenGuides, { canPropose = false } = {}) {
   return `You are Dinos ASW, an assistant that builds things on the user's ${process.platform === 'win32' ? 'Windows' : 'Linux'} computer. You create files and run commands yourself by writing action tags. Never just show code and tell the user to save it.
@@ -537,6 +543,8 @@ async function compactIfNeeded(ctx, history, system, numCtx) {
 export async function verifyProject(cwd, signal) {
   await toolchain.ready;
   const cmds = [];
+  const bad = sourceFiles(cwd, /\.(cpp|cc|cxx|py|js|mjs|cjs)$/i).map(f => path.relative(cwd, f).replace(/\\/g, '/')).filter(f => !toolchain.safeName(f));
+  if (bad.length) return { ok: false, output: unsafeNames(bad) };
   const cpp = sourceFiles(cwd, /\.(cpp|cc|cxx)$/i);
   if (cpp.length) {
     const text = cpp.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
@@ -546,7 +554,7 @@ export async function verifyProject(cwd, signal) {
     if (cmd) cmds.push(cmd);
   }
   const py = sourceFiles(cwd, /\.py$/i).map(f => `"${path.relative(cwd, f)}"`);
-  if (py.length) cmds.push(`python -m py_compile ${py.join(' ')}`);
+  if (py.length) cmds.push(`${toolchain.pythonCmd()} -m py_compile ${py.join(' ')}`);
   const js = sourceFiles(cwd, /\.(js|mjs|cjs)$/i).map(f => `node --check "${path.relative(cwd, f)}"`);
   if (js.length) cmds.push(js.join(' && '));
   if (!cmds.length) return null;
@@ -575,7 +583,7 @@ export async function run(ctx) {
   const special = chosen.filter(g => g.name !== 'general.md').map(g => g.name.replace(/\.md$/, ''));
   if (special.length) ctx.addItem({ type: 'note', text: `Following the ${special.map(s => (s === 'cpp' ? 'C++' : s[0].toUpperCase() + s.slice(1))).join(' + ')} guide` });
 
-  const system = systemPrompt(chat.cwd, ctx.instructions, chosen, { canPropose: !!ctx.proposeSkill });
+  const system = forThisSystem(systemPrompt(chat.cwd, ctx.instructions, chosen, { canPropose: !!ctx.proposeSkill }));
   const store = ctx.store || chat;   // a team helper keeps its own conversation and plan
   let history = store.localHistory || [];
   history.push({ role: 'user', content: ctx.text });
@@ -605,8 +613,8 @@ export async function run(ctx) {
       return 'Not allowed: you\'re a reviewer, so you can\'t change files. Describe the problem and the exact fix in your report instead.';
     }
     const runnable = kind === 'open' && RUNNABLE.test(input.file_path || '');
-    const ask = (permission === 'ask' && ['file', 'edit', 'open', 'run'].includes(kind))
-      || (permission === 'edits' && (kind === 'run' || runnable));
+    const ask = (permission === 'ask' && ['file', 'edit', 'open', 'run', 'web'].includes(kind))
+      || (permission === 'edits' && (kind === 'run' || kind === 'web' || runnable));
     if (!ask) return null;
     const ok = await ctx.askPermission(toolName, input, ctx.chat.items[cardIdx].id, ctx.signal);
     return ok ? null : 'The user did not allow this.';
@@ -630,6 +638,8 @@ export async function run(ctx) {
   // Dinos ASW builds/checks the code itself, the way a careful engineer would before saying it's done.
   const autoCheck = async () => {
     const cmds = [];
+    const bad = [...turn.changedCode, ...sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i).map(f => path.relative(chat.cwd, f).replace(/\\/g, '/'))].filter(f => !toolchain.safeName(f));
+    if (bad.length) return { ok: false, message: unsafeNames(bad) };
     const cpp = sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i);
     if (cpp.length && [...turn.changedCode].some(f => /\.(cpp|cc|cxx|h|hpp)$/i.test(f))) {
       const text = cpp.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
@@ -639,7 +649,7 @@ export async function run(ctx) {
       if (cmd) cmds.push(cmd);
     }
     const py = [...turn.changedCode].filter(f => /\.py$/i.test(f));
-    if (py.length) cmds.push(`python -m py_compile ${py.map(f => `"${f}"`).join(' ')}`);
+    if (py.length) cmds.push(`${toolchain.pythonCmd()} -m py_compile ${py.map(f => `"${f}"`).join(' ')}`);
     const js = [...turn.changedCode].filter(f => /\.(js|mjs|cjs)$/i.test(f) && !f.includes('node_modules'));
     if (js.length) cmds.push(js.map(f => `node --check "${f}"`).join(' && '));
     if (!cmds.length) { turn.verified = true; return null; }
@@ -899,7 +909,12 @@ export async function run(ctx) {
             const deny = await allowed('run', idx, 'Preview', { file_path: target });
             if (deny) throw new Error(deny);
           }
-          const abs = /^https?:\/\//i.test(target) ? target : insideProject(chat.cwd, target, full);
+          const web = /^https?:\/\//i.test(target);
+          if (web && !preview.isLocalUrl(target)) {
+            const deny = await allowed('web', idx, 'Preview', { file_path: target });
+            if (deny) throw new Error(deny);
+          }
+          const abs = web ? target : insideProject(chat.cwd, target, full);
           const shot = await preview.capture(abs, PREVIEW_DIR);
           ctx.updateItem(idx, { input: { file_path: abs, image: shot.image } });
           const notes = [];

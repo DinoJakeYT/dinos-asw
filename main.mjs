@@ -227,6 +227,8 @@ const steerNote = texts => [
   `Take ${texts.length === 1 ? 'it' : 'them'} into account from now on: if it changes the plan, adjust what you're doing; if it's a question, answer it briefly in your next reply. Don't drop the work you're in the middle of unless the user asks you to.`,
 ].join('\n');
 
+const limit = (permission, noFull) => (noFull && permission === 'full' ? 'edits' : permission);
+
 // session: a turn something else runs ({ abort, overnight?, helper? }): an overnight session or a
 // team helper doing a task for the lead. No user bubble, the caller owns the running state, and
 // errors are thrown back to it. userIdx: the user's message this turn answers, when it's already shown.
@@ -234,6 +236,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   // a message a plugin sent runs read-only, whatever the chat allows
   const fromPlugin = !session && chat.pluginText === text;
   if (!session) delete chat.pluginText;
+  const phoneTurn = !session && chat.phoneText === text;
+  if (!session) delete chat.phoneText;
   const helper = session?.helper || null;
   const team = helper ? null : teams.teamFor(chat);
   if (team) chat.model = team.lead;
@@ -281,7 +285,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
 
   const abort = session ? session.abort : new AbortController();
   if (!session) {
-    runs.set(chat.id, { abort });
+    runs.set(chat.id, { abort, noFull: phoneTurn });
     emit(chat.id, { kind: 'status', running: true });
   }
   let reported = false;
@@ -309,7 +313,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     helper: !!helper,
     noEdits: helper?.canEdit === false,   // a reviewer: may read, build and run, but not change files
     fromPlugin,
-    permission: fromPlugin ? 'readonly' : PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission,
+    // helpers work under the lead's run, so the phone's limit covers them too
+    permission: fromPlugin ? 'readonly' : limit(PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission, runs.get(chat.id)?.noFull),
     text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}` : `${aside}${text}`,
     instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
       + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : ''),
@@ -445,7 +450,9 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       if (chat.inbox?.length) {
         const queued = chat.inbox.splice(0);
         for (const m of queued) patchItem(chat, m.idx, { queued: null });
-        setTimeout(() => runTurn(chat, queued.map(m => m.text).join('\n\n'), null, { userIdx: queued[0].idx }), 0);
+        const later = queued.map(m => m.text).join('\n\n');
+        if (queued.some(m => m.fromPhone)) chat.phoneText = later;
+        setTimeout(() => runTurn(chat, later, null, { userIdx: queued[0].idx }), 0);
       }
     }
     saveChat(chat);
@@ -651,7 +658,7 @@ ipcMain.handle('chat:get', (_e, id) => {
 ipcMain.handle('chat:send', (_e, args) => sendToChat(args));
 
 // A message from the window or a phone: starts a turn (and a new chat when there's no chatId).
-function sendToChat({ chatId, text, model, team, cwd, permission }) {
+function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false }) {
   let chat = chatId && loadChat(chatId);
   if (!chat) {
     const id = crypto.randomUUID();
@@ -668,12 +675,13 @@ function sendToChat({ chatId, text, model, team, cwd, permission }) {
   // the AI is working: the message waits for its next step
   if (runs.has(chat.id)) {
     const idx = pushItem(chat, { type: 'user', text, model: chat.model, queued: 'waiting' });
-    (chat.inbox ||= []).push({ text, idx });
+    (chat.inbox ||= []).push({ text, idx, fromPhone });
     return { chatId: chat.id, queued: true };
   }
   if (model) chat.model = model;
   if (team !== undefined) chat.team = team || null;
   if (permission) chat.permission = permission;
+  if (fromPhone) chat.phoneText = text;
   runTurn(chat, text);
   return { chatId: chat.id, chat: { ...chat, running: true } };
 }
@@ -855,7 +863,15 @@ ipcMain.handle('folder:pick', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-ipcMain.handle('shell:open', (_e, p) => shell.openPath(p));
+// The window may open things in chat folders, projects and the app's own data. Anything else is only
+// shown in its folder, never run.
+ipcMain.handle('shell:open', (_e, p) => {
+  const target = path.resolve(String(p || ''));
+  const inside = dir => !!dir && (target === path.resolve(dir) || target.startsWith(path.resolve(dir) + path.sep));
+  if ([PROJECTS_DIR, path.join(CHATS_DIR, '..', 'previews'), ...[...chats.values()].map(c => c.cwd)].some(inside)) return shell.openPath(target);
+  shell.showItemInFolder(target);
+  return '';
+});
 
 // ---------- IPC: connections ----------
 
@@ -1231,11 +1247,16 @@ const phoneApi = {
     send: b => {
       const text = String(b.text || '').trim();
       if (!text) return { error: 'Type a message first.' };
-      const r = sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission: b.permission || undefined });
+      // a phone can never give an AI full access: not for a new chat, and not by writing to a full one
+      const wanted = PERMISSIONS.includes(b.permission) ? b.permission : settings.defaultPermission;
+      const busy = b.chatId && runs.get(b.chatId);
+      if (busy && !busy.noFull && loadChat(b.chatId)?.permission === 'full') return { error: 'This chat is working with full access, which a phone can\'t add to. Wait until it finishes.' };
+      const r = sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission: b.permission || !b.chatId ? limit(wanted, true) : undefined, fromPhone: true });
       return { chatId: r.chatId, queued: !!r.queued };
     },
     stop: b => { runs.get(b.chatId)?.abort.abort(); },
-    perm: b => respondPermission(b.reqId, ['allow', 'always', 'deny'].includes(b.decision) ? b.decision : 'deny'),
+    // "always allow" would widen the chat for good: from a phone it allows this one step
+    perm: b => respondPermission(b.reqId, ['allow', 'always'].includes(b.decision) ? 'allow' : 'deny'),
     skill: b => decideSkill(b.chatId, Number(b.index), b.decision === 'approve' ? 'approve' : 'decline'),
     undo: b => undoChat(b.chatId, Number(b.index)),
     redo: b => redoChat(b.chatId, Number(b.index)),
