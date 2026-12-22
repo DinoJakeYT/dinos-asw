@@ -43,7 +43,7 @@ app.once('browser-window-created', (_e, win) => {
       const built = await (await load('engines/local.mjs')).verifyProject(dir);
       check('Python and C++ build check', built?.ok, `${built?.output || ''} ${fs.readdirSync(dir).join(' ')}`);
       check('program has no .exe name', !fs.readdirSync(dir).some(f => f.endsWith('.exe')));
-      fs.writeFileSync(path.join(dir, 'page.html'), '<body style="margin:0;background:#222"><div style="width:600px;height:300px;background:#0f0"></div>');
+      fs.writeFileSync(path.join(dir, 'page.html'), '<body style="margin:0;background:#222"><div style="width:600px;height:300px;background:#0f0"></div><div style="width:600px;height:200px;background:#f80"></div>');
       const shot = await (await load('lib/preview.mjs')).capture(path.join(dir, 'page.html'), path.join(TMP, 'shots'));
       check('web page preview', !shot.blank, shot.colors);
     } catch (err) {
