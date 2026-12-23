@@ -1,0 +1,12 @@
+{
+  "name": "Discord bot",
+  "description": "Talk to Dinos ASW from Discord with your own bot: message it directly (or @mention it) and it answers. Messages from Discord can only read, never change files or run commands.",
+  "version": "1.0.0",
+  "main": "index.mjs",
+  "settings": [
+    { "key": "token", "label": "Bot token", "secret": true },
+    { "key": "users", "label": "Discord user IDs allowed to use it (comma separated)", "placeholder": "123456789012345678" },
+    { "key": "channel", "label": "Channel ID the AIs may post updates to (optional)" }
+  ],
+  "help": "1. At discord.com/developers/applications make a New Application, open Bot, press Reset Token and paste the token here. 2. In Discord turn on Settings > Advanced > Developer Mode, right-click your name and Copy User ID. 3. Under OAuth2 > URL Generator tick bot, give it Send Messages, and open the link to add it to your server. Replies are sent through Discord, so don't ask it about anything private."
+}

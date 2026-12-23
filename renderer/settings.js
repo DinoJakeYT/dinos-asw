@@ -5,7 +5,6 @@ const TABS = [
   ['keys', 'API keys', ICON.key],
   ['local', 'Local models', ICON.chip],
   ['skills', 'Skills', ICON.spark],
-  ['plugins', 'Plugins', ICON.handoff],
   ['guides', 'Guides', ICON.list],
   ['teams', 'Teams', ICON.team],
   ['behavior', 'Permissions', ICON.shieldOk],
@@ -60,7 +59,6 @@ function renderSettingsAll() {
   renderKeyCards();
   renderLocalPane();
   renderBehaviorPane();
-  api.plugins().then(renderPlugins);
   const s = state.settings;
   $('customName').value = s.custom?.name || '';
   $('customUrl').value = s.custom?.baseUrl || '';
@@ -780,8 +778,13 @@ function renderBehaviorPane() {
     renderHeader();
   }));
   $('showMeter').checked = state.settings.showUsageMeter !== false;
+  $('notifyOn').checked = state.settings.notifications !== false;
 }
 
+$('notifyOn').addEventListener('change', () => {
+  state.settings.notifications = $('notifyOn').checked;
+  api.setSettings({ notifications: $('notifyOn').checked });
+});
 $('showMeter').addEventListener('change', () => {
   state.settings.showUsageMeter = $('showMeter').checked;
   api.setSettings({ showUsageMeter: $('showMeter').checked });
@@ -854,11 +857,11 @@ function renderPlugins(list) {
   for (const p of list) {
     const card = el(`<div class="card-set">
       <label class="title-line"><input type="checkbox"${p.enabled ? ' checked' : ''}> <span></span></label>
-      <p class="hint"></p><p class="hint err-text"></p></div>`);
-    card.querySelector('.title-line span').textContent = `${p.name}${p.version ? ` ${p.version}` : ''}`;
-    const [about, error] = card.querySelectorAll('p');
-    about.textContent = `${p.description}${p.tools.length ? ` Tools: ${p.tools.join(', ')}` : ''}`;
-    error.textContent = p.error;
+      <p class="hint about"></p><p class="hint state"></p><p class="hint err-text"></p></div>`);
+    card.querySelector('.title-line span').textContent = `${p.name}${p.version ? ` ${p.version}` : ''}${p.builtin ? ' · built in' : ''}`;
+    card.querySelector('.about').textContent = `${p.description}${p.tools.length ? ` Tools: ${p.tools.join(', ')}` : ''}`;
+    card.querySelector('.state').textContent = p.enabled ? p.status : '';
+    card.querySelector('.err-text').textContent = p.error;
     card.querySelector('input').addEventListener('change', async e => {
       if (e.target.checked) {
         const r = await confirmBox({ title: `Turn on ${p.name}?`, text: 'A plugin is a program with the same access to this PC as you. Only turn on plugins you trust.', yes: 'Turn on' });
@@ -866,10 +869,64 @@ function renderPlugins(list) {
       }
       renderPlugins(await api.setPlugin(p.id, e.target.checked));
     });
+    if (p.settings.length) {
+      const fields = el('<details><summary>Set up</summary><p class="hint"></p></details>');
+      fields.dataset.id = p.id;
+      fields.open = openPlugins.has(p.id);
+      fields.addEventListener('toggle', () => (fields.open ? openPlugins.add(p.id) : openPlugins.delete(p.id)));
+      fields.querySelector('p').textContent = p.help;
+      for (const f of p.settings) {
+        const label = el('<label class="field"><span></span><input></label>');
+        label.querySelector('span').textContent = f.label;
+        const input = label.querySelector('input');
+        input.type = f.secret ? 'password' : 'text';
+        input.value = f.value;
+        input.placeholder = f.saved ? 'Saved (type a new one to replace it)' : f.placeholder;
+        input.spellcheck = false;
+        input.addEventListener('change', async () => renderPlugins(await api.setPluginSetting(p.id, f.key, input.value)));
+        fields.appendChild(label);
+      }
+      card.appendChild(fields);
+    }
     box.appendChild(card);
   }
 }
 
+const openPlugins = new Set();   // whose "Set up" is unfolded, kept when the list redraws
+
+// Plugins written in the open chat's folder, ready to install.
+async function renderPluginDrafts() {
+  const chatId = state.chatId;
+  const drafts = await api.pluginDrafts(chatId);
+  const box = $('pluginDrafts');
+  box.innerHTML = '';
+  for (const d of drafts) {
+    const row = el('<div class="line"><span></span><button class="btn">Install</button></div>');
+    row.querySelector('span').textContent = `This chat made a plugin: ${d.name}`;
+    row.querySelector('button').addEventListener('click', async () => showInstalled(await api.installPlugin(chatId, d.folder)));
+    box.appendChild(row);
+  }
+}
+
+function showInstalled(r) {
+  renderPlugins(r.plugins);
+  $('pluginStatus').textContent = r.error || (r.id ? `Installed "${r.id}". Read what it does, then tick it to turn it on.` : '');
+}
+
 $('pluginOpen').addEventListener('click', () => api.openPlugins());
-$('pluginReload').addEventListener('click', async () => renderPlugins(await api.reloadPlugins()));
+$('pluginReload').addEventListener('click', async () => { renderPlugins(await api.reloadPlugins()); renderPluginDrafts(); });
 $('pluginExample').addEventListener('click', async () => renderPlugins(await api.addExamplePlugin()));
+$('pluginImport').addEventListener('click', async () => showInstalled(await api.installPlugin(null, null)));
+async function makePlugin() {
+  const docs = await api.docsPath();
+  newChat();
+  els.input.value = `Make me a Dinos ASW plugin. First read ${docs}, then write the plugin in a new folder inside this project (plugin.json and index.mjs). When it's done, tell me to install it from the Plugins tab.\nWhat it should do: `;
+  autosize();
+  els.input.focus();
+}
+$('pluginMake').addEventListener('click', makePlugin);
+$('pluginMake2').addEventListener('click', makePlugin);
+api.onPluginsChanged(() => {
+  // not while someone is typing into one of its fields
+  if (!$('pluginsPage').hidden && !$('pluginList').contains(document.activeElement)) api.plugins().then(renderPlugins);
+});

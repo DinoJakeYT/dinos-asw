@@ -1,0 +1,9 @@
+{
+  "name": "Godot",
+  "description": "Lets the AIs start Godot projects, check them for script errors and run them without a window. Needs Godot 4 installed.",
+  "version": "1.0.0",
+  "main": "index.mjs",
+  "settings": [
+    { "key": "path", "label": "Where Godot is (the Godot program you downloaded)", "placeholder": "C:\\Tools\\Godot_v4.4-stable_win64_console.exe" }
+  ]
+}

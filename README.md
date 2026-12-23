@@ -12,6 +12,10 @@ Formerly Hatch. A Windows and Linux desktop app where AIs build things for you. 
 - **Several accounts.** Add a second Claude or ChatGPT subscription in Settings > Accounts; each signs in separately, shows its own limits, and they can work side by side in a team.
 - **Plugins.** Connect Dinos ASW to other applications with small JavaScript plugins: see [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Watch it work.** Chat bubbles, live cards for every file it writes and command it runs, screenshots of what it built, and a "working now" bar showing what each AI is doing.
+- **Music Studio.** Ask any AI, local models included, for a song. Watch the notes appear as it writes, play it and save it as a .wav. The Music tab keeps all your songs with a chat beside them; drag across a part you don't like, or pick an instrument, to have just that rebuilt.
+- **Built-in plugins.** Blender (run scripts, render models), Godot (new projects, error checks) and your own Discord bot. Import other people's plugins, or ask an AI to write one.
+- **Desktop notifications** when an AI finishes or needs your approval.
+- **Agent map.** See team helpers, and Claude's sub-agents and background tasks, with what each is doing, how long it has run and what it used; stop one without stopping the rest.
 - **Undo.** Dinos ASW saves the project before every message, so one click puts the files back.
 - **Play.** Run the program or page the AI just built from the top bar.
 - **Send messages while it works.** They reach the AI at its next step without stopping it.

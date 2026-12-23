@@ -15,6 +15,16 @@
         <svg viewBox="0 0 20 20"><path d="M10 4v12M4 10h12"/></svg>
         New chat
       </button>
+      <div id="pageNav">
+        <button class="nav-item" data-page="music">
+          <svg viewBox="0 0 20 20"><path d="M8 15V4l8-1.5V13"/><circle cx="5.8" cy="15" r="2.2"/><circle cx="13.8" cy="13" r="2.2"/></svg>
+          Music
+        </button>
+        <button class="nav-item" data-page="plugins">
+          <svg viewBox="0 0 20 20"><path d="M7 3v4M13 3v4M5 7h10v3a5 5 0 0 1-10 0zM10 15v3"/></svg>
+          Plugins
+        </button>
+      </div>
       <div class="list-head">
         <span>Chats</span>
         <button id="newGroup" class="icon-btn" title="New group">
@@ -38,6 +48,14 @@
         <button id="playBtn" class="chip play" title="Run what the AI built" hidden>
           <svg viewBox="0 0 20 20"><path d="M6.5 4.5v11l9-5.5z"/></svg>
           <span>Play</span>
+        </button>
+        <button id="agentsBtn" class="chip" title="Agent map: sub-agents, helpers and background tasks" hidden>
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="8" width="5" height="4" rx="1"/><rect x="13" y="3" width="5" height="4" rx="1"/><rect x="13" y="13" width="5" height="4" rx="1"/><path d="M7 10h3V5h3M10 10v5h3"/></svg>
+          <span id="agentsLabel">Agents</span>
+        </button>
+        <button id="musicBtn" class="chip" title="Music Studio: hear and watch the songs the AI writes">
+          <svg viewBox="0 0 20 20"><path d="M8 15V4l8-1.5V13"/><circle cx="5.8" cy="15" r="2.2"/><circle cx="13.8" cy="13" r="2.2"/></svg>
+          <span>Music</span>
         </button>
         <button id="folderBtn" class="chip" title="Project folder">
           <svg viewBox="0 0 20 20"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.5 2h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/></svg>
@@ -69,6 +87,7 @@
           <div id="nightText"></div>
           <button id="nightStop" class="btn">Stop</button>
         </div>
+        <div id="scopeChip" class="scope-chip" hidden><span></span><button class="icon-btn" title="Change the whole song instead">&#10005;</button></div>
         <div class="box">
           <button id="nightBtn" class="night-btn" title="Work on this overnight" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z"/></svg>
@@ -81,9 +100,156 @@
         </div>
       </footer>
     </main>
+
+    <section id="pluginsPage" class="page" hidden>
+      <div class="page-inner">
+        <h2>Plugins</h2>
+        <p class="hint">Plugins connect Dinos ASW to other applications: they can give the AIs new tools, react to replies and send messages.</p>
+        <div class="page-tabs">
+          <button class="page-tab on" data-view="mine">Your plugins</button>
+          <button class="page-tab" data-view="howto">How to make one</button>
+        </div>
+
+        <div class="page-view" data-view="mine">
+          <div class="line">
+            <button class="btn primary" id="pluginMake">Make one with AI</button>
+            <button class="btn" id="pluginImport">Import a plugin…</button>
+            <button class="btn" id="pluginExample">Add the example</button>
+            <button class="btn" id="pluginOpen">Open folder</button>
+            <button class="btn" id="pluginReload">Reload</button>
+          </div>
+          <span class="status-text" id="pluginStatus"></span>
+          <div id="pluginDrafts"></div>
+          <div id="pluginList"></div>
+        </div>
+
+        <div class="page-view howto" data-view="howto" hidden>
+          <div class="card-set">
+            <div class="title-line">The easy way: let an AI write it</div>
+            <ol>
+              <li>Press <b>Make one with AI</b>. A new chat opens with the request already started.</li>
+              <li>Finish the sentence with what it should do, for example "a tool that tells the AI the weather in my town", and send it.</li>
+              <li>Come back to <b>Your plugins</b> and press <b>Install</b> next to the plugin that chat made.</li>
+              <li>Read what it does, then tick it to turn it on.</li>
+            </ol>
+            <div class="line"><button class="btn primary" id="pluginMake2">Make one with AI</button></div>
+          </div>
+
+          <div class="card-set">
+            <div class="title-line">By hand: two files in a folder</div>
+            <p class="hint">Press <b>Open folder</b> under Your plugins, make a folder there (letters, numbers, - and _ only), for example <code>dice</code>, and put these two files in it.</p>
+            <p class="hint"><code>plugin.json</code></p>
+<pre>{
+  "name": "Dice",
+  "description": "Lets the AI roll dice",
+  "version": "1.0.0",
+  "main": "index.mjs"
+}</pre>
+            <p class="hint"><code>index.mjs</code></p>
+<pre>export default function activate(app) {
+  app.registerTool({
+    name: 'roll',
+    description: 'Roll a die and return the number',
+    parameters: { type: 'object', properties: { sides: { type: 'number' } } },
+    readOnly: true,
+    run: ({ sides }) =&gt; `Rolled ${1 + Math.floor(Math.random() * (sides || 6))}`,
+  });
+}</pre>
+            <p class="hint">Then press <b>Reload</b>, tick <b>Dice</b>, and ask an AI in a new message to "roll a 20-sided die". After you edit a file, press <b>Reload</b> again. A mistake shows in red on the plugin's card.</p>
+          </div>
+
+          <div class="card-set">
+            <div class="title-line">What a plugin can do</div>
+            <table>
+              <tr><td><code>app.registerTool({ name, description, parameters, readOnly, run })</code></td><td>Gives the AIs a tool. <code>parameters</code> is a JSON schema of type object. <code>run(args, { chatId, cwd })</code> returns text.</td></tr>
+              <tr><td><code>app.sendMessage({ text, chatId })</code></td><td>Sends a message into a chat (a new chat without chatId).</td></tr>
+              <tr><td><code>app.listChats()</code></td><td>The list of chats.</td></tr>
+              <tr><td><code>app.on('turn-start', fn)</code></td><td>Runs when a message is sent: <code>{ chatId, title, text }</code>.</td></tr>
+              <tr><td><code>app.on('turn-end', fn)</code></td><td>Runs when an AI finishes: <code>{ chatId, title, reply }</code>.</td></tr>
+              <tr><td><code>app.getSetting(key)</code></td><td>Something you typed under the plugin's Set up.</td></tr>
+              <tr><td><code>app.status(text)</code></td><td>A line on the plugin's card, like "Connected".</td></tr>
+              <tr><td><code>app.onUnload(fn)</code></td><td>Close servers, sockets and timers here.</td></tr>
+              <tr><td><code>app.storageDir</code></td><td>A folder for the plugin's own files.</td></tr>
+              <tr><td><code>app.log(…)</code></td><td>Prints to the app's console.</td></tr>
+            </table>
+            <p class="hint">Anything Node.js can do works too: web requests, servers, watching files, running programs.</p>
+          </div>
+
+          <div class="card-set">
+            <div class="title-line">Asking for a token or a path</div>
+            <p class="hint">Add fields to <code>plugin.json</code> and they appear under <b>Set up</b>. Secret ones are saved encrypted.</p>
+<pre>"help": "Where to get the token.",
+"settings": [
+  { "key": "token", "label": "Bot token", "secret": true },
+  { "key": "path", "label": "Where the program is" }
+]</pre>
+          </div>
+
+          <div class="card-set">
+            <div class="title-line">Rules and safety</div>
+            <ul>
+              <li>A plugin is a full program with the same access to this PC as you. Only turn on ones you trust.</li>
+              <li>A tool with <code>readOnly: true</code> runs without asking. Other tools ask first in "Ask" and "Accept edits" chats, and aren't offered in "Read only" chats.</li>
+              <li>Messages sent by a plugin always run read only.</li>
+              <li>Plugin tools work with Claude, ChatGPT, Gemini subscription and local models, not the Gemini API key.</li>
+              <li>To share a plugin, send its folder. Others add it with <b>Import a plugin</b>.</li>
+              <li>To change a built-in one, copy its folder from the app's <code>templates/builtin-plugins</code> into your plugins folder under the same name.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="studio" hidden>
+      <div class="st-head"><h2>Music Studio</h2><button id="studioNew" class="btn primary" hidden>New song</button><button id="studioClose" class="icon-btn" title="Close">&#10005;</button></div>
+      <div id="studioEmpty" class="st-empty">
+        <p class="hint">Ask any AI for a song and it shows up here as it's written. You can play it, then ask for changes.</p>
+        <button id="studioExample" class="btn primary">Try an example</button>
+      </div>
+      <div id="studioList" hidden></div>
+      <select id="studioSong" hidden></select>
+      <div id="studioMain" hidden>
+        <div class="st-infoline"><div id="studioInfo" class="st-info"></div><button id="studioOpenChat" class="btn" hidden>Open full chat</button></div>
+        <canvas id="studioRoll"></canvas>
+        <div id="studioSel" class="st-sel">
+          <span id="studioSelText"></span>
+          <button id="studioRebuild" class="btn primary" hidden>Rebuild it</button>
+          <button id="studioSelClear" class="btn" hidden>Clear</button>
+        </div>
+        <div class="st-controls">
+          <button id="studioPlay" class="btn primary">Play</button>
+          <button id="studioStop" class="btn">Stop</button>
+          <label class="check-line"><input type="checkbox" id="studioLoop" checked> Loop</label>
+          <button id="studioExport" class="btn">Save as .wav</button>
+        </div>
+        <span id="studioStatus" class="status-text"></span>
+        <div id="studioErrors" class="st-errors"></div>
+        <div id="studioTracks"></div>
+      </div>
+    </aside>
   </div>
 
   <div id="popover" class="popover" hidden></div>
+
+  <dialog id="agentMap">
+    <div class="am-head"><h2>Agent map</h2><button id="agentClose" class="icon-btn" title="Close">&#10005;</button></div>
+    <div class="am-body">
+      <div class="am-left">
+        <div id="agentRoot" class="am-card"></div>
+        <div id="agentTasksHead" class="am-sub"></div>
+        <div id="agentTasks"></div>
+      </div>
+      <div id="agentList" class="am-list"></div>
+      <div id="agentDetail" class="am-detail" hidden>
+        <div id="agentDetailTitle" class="am-sub"></div>
+        <div id="agentSteps" class="am-steps"></div>
+        <div class="am-actions">
+          <button id="agentOpen" class="btn">Open transcript</button>
+          <button id="agentStop" class="btn danger">Stop agent</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="settings">
     <div class="dlg">
@@ -242,17 +408,6 @@
             <p class="hint">Anyone with this code can use Dinos ASW on this PC, so don't share it or show it in videos. If one gets out, press "Disconnect all phones" for a new code. The first time you turn this on, Windows asks whether Dinos ASW may use the network: allow it on private networks.</p>
           </div>
 
-          <div class="pane" data-pane="plugins">
-            <h3>Plugins</h3>
-            <p class="hint">Plugins connect Dinos ASW to other applications: they can give the AIs new tools, react to replies and send messages. How to write one is in docs/PLUGINS.md.</p>
-            <div class="line">
-              <button class="btn" id="pluginOpen">Open folder</button>
-              <button class="btn" id="pluginReload">Reload</button>
-              <button class="btn" id="pluginExample">Add the example</button>
-            </div>
-            <div id="pluginList"></div>
-          </div>
-
           <div class="pane" data-pane="about">
             <h3>Dinos ASW <span id="aboutVersion"></span></h3>
             <p class="hint">Dinos Agentic Swarm Worker.</p>
@@ -270,6 +425,7 @@
             <div id="defaultPerms" style="display:flex;flex-direction:column;gap:8px"></div>
             <h3>Display</h3>
             <label class="check-line"><input type="checkbox" id="showMeter"> Show the usage meter in the sidebar</label>
+            <label class="check-line"><input type="checkbox" id="notifyOn"> Desktop notifications when an AI finishes or needs your approval (only while Dinos ASW isn't in front)</label>
           </div>
 
           <div class="pane" data-pane="memory">
@@ -405,6 +561,9 @@
   <script src="usage.js"></script>
   <script src="settings.js"></script>
   <script src="overnight.js"></script>
+  <script src="agents.js"></script>
+  <script src="music.js"></script>
+  <script src="pages.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

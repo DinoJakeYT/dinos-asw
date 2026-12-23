@@ -572,7 +572,8 @@ function refreshSendButton() {
   els.send.classList.toggle('stop', stop);
   els.send.title = stop ? 'Stop' : state.running ? 'Send now (the AI sees it at its next step, without stopping)' : 'Send';
   els.send.disabled = !state.running && (!typed || !state.ready);
-  els.input.placeholder = state.running ? 'Add something while it works…' : 'Message Dinos ASW…';
+  els.input.placeholder = state.running ? 'Add something while it works…'
+    : document.body.classList.contains('page-music') ? 'Ask for a song, or a change…' : 'Message Dinos ASW…';
 }
 
 function autosize() {
@@ -586,14 +587,19 @@ async function sendMessage() {
   if (!text || (!state.running && !state.ready)) return;
   els.input.value = '';
   autosize();
+  // a part of a song picked in the Studio: the message is about that part only
+  const scope = studioScope();
+  const shown = scope ? `${text}\n\n(Only ${scope.label})` : text;
+  const music = document.body.classList.contains('page-music');
+  if (scope) studioSent(scope);
   if (state.running) {   // it shows up in the chat right away, marked as waiting for the AI's next step
-    await api.send({ chatId: state.chatId, text });
+    await api.send({ chatId: state.chatId, text: shown, music });
     return;
   }
 
   const wasNew = !state.chatId;
   const r = await api.send({
-    chatId: state.chatId, text,
+    chatId: state.chatId, text: shown, music, note: scope?.note,
     model: currentModel(), team: currentTeam()?.id || null, permission: currentPermission(), cwd: state.draft.cwd,
   });
   if (r.busy) return;
@@ -678,25 +684,32 @@ els.playBtn.addEventListener('click', async () => {
   }))), { align: 'right' });
 });
 
-async function openChat(id) {
+// inMusic: the Music tab is showing this chat beside its songs, so stay there
+async function openChat(id, { inMusic } = {}) {
   const chat = await api.getChat(id);
   if (!chat) return refreshList();
+  if (!inMusic) showPage(null);
   state.chatId = id;
   state.chat = chat;
   state.activity = chat.activity || [];
   renderChat();
+  renderAgents();
+  studioChatChanged();
   setRunning(!!chat.running);
   updatePlay();
   refreshList();
   els.input.focus();
 }
 
-function newChat() {
+function newChat(options) {
+  if (!options?.inMusic) showPage(null);
   state.chatId = null;
   state.chat = null;
   state.activity = [];
   state.draft = { cwd: null, model: null, team: localStorage.getItem('team') || null, permission: null };
   renderChat();
+  renderAgents();
+  studioChatChanged();
   setRunning(false);
   refreshList();
   els.input.focus();
@@ -733,6 +746,13 @@ function renderActivity() {
 // ---------- events from the app ----------
 
 api.onChatEvent(ev => {
+  if (ev.kind === 'agents') {
+    if (state.chat && ev.chatId === state.chatId) {
+      Object.assign(state.chat, { agents: ev.agents, leadTokens: ev.leadTokens });
+      renderAgents();
+    }
+    return;
+  }
   if (ev.kind === 'activity') {
     if (ev.chatId === state.chatId) {
       state.activity = ev.list;
@@ -750,8 +770,10 @@ api.onChatEvent(ev => {
     state.chat.items[ev.index] = ev.item;
     els.welcome.classList.remove('show');
     appendItem(ev.index);
+    studioSaw(ev.item);
   } else if (ev.kind === 'item-update') {
     Object.assign(state.chat.items[ev.index], ev.patch);
+    studioSaw(state.chat.items[ev.index]);
     scheduleUpdate(ev.index);
   } else if (ev.kind === 'permission') {
     state.chat.permission = ev.permission;

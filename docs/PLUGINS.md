@@ -1,7 +1,7 @@
 # Writing a Dinos ASW plugin
 
 A plugin connects Dinos ASW to another application. It is a folder in the app's `plugins` folder
-(Settings > Plugins > Open folder) holding two files:
+(Plugins tab > Open folder) holding two files:
 
 ```
 my-plugin/
@@ -9,7 +9,7 @@ my-plugin/
   index.mjs      export default function activate(app) { ... }
 ```
 
-Turn it on in Settings > Plugins. After editing it, press **Reload**.
+Turn it on in the Plugins tab. After editing it, press **Reload**.
 
 **Plugins are full programs with your user's access to this PC. Only turn on ones you trust.**
 
@@ -24,6 +24,8 @@ Turn it on in Settings > Plugins. After editing it, press **Reload**.
 | `app.on('turn-end', fn)` | `fn({ chatId, title, reply })` |
 | `app.onUnload(fn)` | Close servers, sockets and timers here. |
 | `app.storageDir` | A folder for the plugin's own files. |
+| `app.getSetting(key)` | A value the user typed in the Plugins tab. Declare the fields in `plugin.json`: `"settings": [{ "key": "token", "label": "Bot token", "secret": true }]`. Secrets are saved encrypted. |
+| `app.status(text)` | A line shown on the plugin's card ("Connected as …"). |
 | `app.log(...)` | Prints to the app's console. |
 
 Anything Node.js can do is available: HTTP servers, WebSockets, named pipes, watching files, running programs.
@@ -38,9 +40,19 @@ Anything Node.js can do is available: HTTP servers, WebSockets, named pipes, wat
 ## Which AIs get plugin tools
 
 Claude, ChatGPT and Gemini (subscription), including OpenRouter and custom providers, which run through
-Claude's engine. Local models on the app's own tool loop and the Gemini API-key engine don't get them yet.
+Claude's engine, and local models. The Gemini API-key engine doesn't get them.
+
+## Built-in plugins
+
+Blender, Godot and a Discord bot come with the app, turned off. To change one, copy its folder from the
+app's `templates/builtin-plugins` into your `plugins` folder under the same name.
+
+## Sharing
+
+**Plugins tab > Import a plugin** copies a plugin folder in. A plugin an AI writes in a chat's project
+folder shows there with an Install button. Either way it arrives turned off: read it before turning it on.
 
 ## Example
 
-**Settings > Plugins > Add the example** installs `local-bridge`: a small server on `127.0.0.1` that other
+**Plugins tab > Add the example** installs `local-bridge`: a small server on `127.0.0.1` that other
 programs can send messages to, an `outbox.jsonl` they can read replies from, and a `notify` tool for the AIs.

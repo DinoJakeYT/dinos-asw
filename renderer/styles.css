@@ -486,3 +486,103 @@ dialog::backdrop { background: rgba(10, 14, 13, .5); }
 .phone-code .qr svg { width: 200px; height: 200px; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; border-radius: 6px; }
 .phone-steps { margin: 0; padding-left: 20px; }
 [data-pane="phone"] a { color: var(--accent-soft); }
+
+/* ---------- agent map ---------- */
+#agentMap { width: min(1040px, 94vw); height: min(680px, 88vh); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); }
+#agentMap[open] { display: flex; flex-direction: column; }
+#agentMap::backdrop { background: rgba(0,0,0,.45); }
+.am-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+.am-head h2 { margin: 0; font-size: 16px; }
+.am-body { flex: 1; min-height: 0; display: flex; gap: 22px; padding: 16px 18px; }
+.am-left, .am-list, .am-detail { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
+.am-left { flex: 1 1 0; }
+.am-list { flex: 1.2 1 0; overflow-y: auto; }
+.am-detail { flex: 1.3 1 0; border-left: 1px solid var(--border); padding-left: 16px; }
+.am-card { flex: none; border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; cursor: pointer; }
+.am-card:hover { border-color: var(--muted); }
+.am-card.sel { border-color: var(--accent); }
+.am-card.child { margin-left: 22px; }
+.am-card .t { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.am-card .t span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.am-card .d { font-size: 12px; color: var(--muted); padding-left: 15px; }
+.am-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.am-dot.running { background: #3fbf6a; animation: pulse 1.2s infinite; }
+.am-dot.waiting { background: #e08a3c; }
+.am-dot.error { background: #d9544d; }
+.am-sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
+#agentRoot { margin-bottom: auto; }
+#agentTasks { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 50%; }
+.am-steps { flex: 1; overflow: hidden auto; font-size: 12.5px; }
+.am-step { display: flex; gap: 10px; padding: 3px 0; }
+.am-step b { flex: none; min-width: 44px; }
+.am-step span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.am-actions { display: flex; gap: 8px; }
+
+/* Music Studio: a panel beside the chat */
+body.studio-open #folderLabel { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.studio-open #chatTitle { display: none; }
+body.studio-open #topbar { flex-wrap: wrap; height: auto; }
+#studio { width: min(500px, 42vw); flex: none; min-width: 0; border-left: 1px solid var(--border); background: var(--sidebar); padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+#studio[hidden], #studioMain[hidden], .st-empty[hidden], #studioSong[hidden] { display: none; }
+.st-head { display: flex; justify-content: space-between; align-items: center; }
+.st-head h2 { margin: 0; font-size: 16px; }
+#studioSong { width: 100%; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+#studioMain { display: flex; flex-direction: column; gap: 10px; }
+.st-info { color: var(--muted); font-size: 13px; }
+#studioRoll { width: 100%; height: 300px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.st-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.st-errors { color: var(--err); font-size: 13px; white-space: pre-wrap; }
+.st-errors:empty { display: none; }
+.st-track { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; font-size: 13px; }
+.st-track i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.st-track span { color: var(--muted); }
+#musicBtn.active { border-color: var(--accent); color: var(--accent); }
+
+/* ---------- Music and Plugins tabs ---------- */
+#pageNav { display: flex; flex-direction: column; gap: 1px; margin-top: 6px; }
+.nav-item { display: flex; align-items: center; gap: 9px; padding: 7px 12px; border: none; background: none; border-radius: 8px; cursor: pointer; text-align: left; }
+.nav-item:hover { background: var(--hover); }
+.nav-item.on { background: var(--active); }
+.nav-item svg { width: 17px; height: 17px; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+body.paged:not(.page-music) main { display: none; }
+body.paged:not(.page-music) .chat-item.active { background: none; }
+/* the Music tab: the songs in the middle, their chat on the right */
+body.page-music #studio { order: 1; width: auto; flex: 1; border-left: none; background: var(--bg); padding: 18px 20px; }
+body.page-music main { order: 2; flex: none; width: clamp(320px, 33vw, 480px); border-left: 1px solid var(--border); background: var(--sidebar); }
+body.page-music #topbar { flex-wrap: wrap; height: auto; }
+body.page-music :is(#chatTitle, #musicBtn, #playBtn, #folderBtn) { display: none; }
+body.page-music :is(#messages, #composer) { padding-left: 14px; padding-right: 14px; }
+body.page-music #welcome { margin-top: 8vh; }
+body.page-music #welcome h1 { font-size: 22px; }
+body.page-music .st-head h2, .page h2 { margin: 0; font-size: 21px; }
+body.page-music #studioRoll { height: 360px; flex: none; }
+body.page-music #studio > * { flex-shrink: 0; }
+#studioClose[hidden], #studioList[hidden], #studioOpenChat[hidden], .page[hidden], .page-view[hidden] { display: none; }
+.st-infoline { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#studioList { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
+.st-song { display: flex; flex-shrink: 0; gap: 10px; align-items: baseline; border: none; background: none; border-radius: 7px; padding: 6px 9px; cursor: pointer; text-align: left; }
+.st-song:hover { background: var(--hover); }
+.st-song.on { background: var(--active); }
+.st-song span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 22px 40px; }
+.page-inner, .page-view { display: flex; flex-direction: column; gap: 14px; }
+.page-inner { max-width: 900px; margin: 0 auto; }
+.page-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.page-tab { border: none; background: none; padding: 7px 12px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
+.page-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+#pluginList { display: flex; flex-direction: column; gap: 10px; }
+.howto ol, .howto ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; }
+.howto pre { margin: 0; padding: 10px 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); overflow-x: auto; font-size: 12.5px; user-select: text; }
+.howto table { border-collapse: collapse; font-size: 13px; }
+.howto td { padding: 5px 10px 5px 0; vertical-align: top; border-top: 1px solid var(--border); }
+.st-head #studioNew { margin-left: auto; }
+.st-sel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.st-sel span { flex: 1; min-width: 180px; }
+#studioRoll { touch-action: none; }
+button.st-track { border: none; background: none; border-radius: 6px; padding: 3px 6px; cursor: pointer; text-align: left; flex-shrink: 0; }
+button.st-track:hover { background: var(--hover); }
+button.st-track.on { background: var(--active); }
+.scope-chip { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 0 auto 6px; max-width: 880px; padding: 4px 6px 4px 12px; border: 1px solid var(--accent); border-radius: 10px; font-size: 13px; }
+.scope-chip[hidden], #studioNew[hidden], #studioRebuild[hidden], #studioSelClear[hidden] { display: none; }
+
+.st-song b { flex: none; white-space: nowrap; }

@@ -19,6 +19,7 @@ import * as guides from '../lib/guides.mjs';
 import * as preview from '../lib/preview.mjs';
 import * as vision from '../lib/vision.mjs';
 import * as skills from '../lib/skills.mjs';
+import { songProblems } from '../lib/song.mjs';
 
 const fwdSlash = p => p.replace(/\\/g, '/');
 
@@ -32,7 +33,7 @@ const HELPER_FAILED_BUILDS = 5;
 const MAX_NUDGES = 2;
 const MAX_OUTPUT = 6000;
 const COMMAND_TIMEOUT = 180000;
-const TAGS = ['plan', 'file', 'edit', 'run', 'read', 'list', 'open', 'remember', 'preview', 'template', 'skill', 'delegate', 'newskill'];
+const TAGS = ['plan', 'file', 'edit', 'run', 'read', 'list', 'open', 'remember', 'preview', 'template', 'skill', 'delegate', 'newskill', 'tool'];
 const NO_CARD = ['plan', 'newskill'];   // these show up their own way (the plan list, a skill proposal)
 const CODE_EXT = /\.(c|cc|cpp|cxx|h|hpp|py|js|mjs|cjs|ts|cs|java|go|rs)$/i;
 const CHECK_CMD = /(^|[\s;&|(])(cl|g\+\+|gcc|clang\+\+|clang|cmake|msbuild|python3|python|py|node|dotnet|javac|cargo|go|tsc|make|ninja)(\.exe)?(\s|$)/i;
@@ -52,7 +53,13 @@ const unsafeNames = names => `These file names contain characters that aren't sa
 // Linux programs have no .exe ending, so the instructions and examples shouldn't show one.
 const forThisSystem = text => (process.platform === 'win32' ? text : text.replace(/\b([\w-]+)\.exe\b/g, '$1'));
 
-function systemPrompt(cwd, instructions, chosenGuides, { canPropose = false } = {}) {
+// Plugin tools for local models: one tag, with the arguments as JSON inside.
+const toolExample = t => `<tool name="${t.name}">${JSON.stringify(Object.fromEntries(Object.keys(t.parameters?.properties || {}).map(k => [k, '...'])))}</tool>`;
+const toolList = tools => (tools.length ? `More tools, from the user's plugins. They are NOT terminal commands: never put them in <run>. Use one with a <tool> tag holding its arguments as JSON, then wait for the result, like this:
+${toolExample(tools[0])}
+${tools.map(t => `- ${t.name} ${JSON.stringify(Object.keys(t.parameters?.properties || {}))}: ${t.description}`).join('\n')}` : '');
+
+function systemPrompt(cwd, instructions, chosenGuides, { canPropose = false, pluginTools = [] } = {}) {
   return `You are Dinos ASW, an assistant that builds things on the user's ${process.platform === 'win32' ? 'Windows' : 'Linux'} computer. You create files and run commands yourself by writing action tags. Never just show code and tell the user to save it.
 
 Project folder: ${cwd}
@@ -110,6 +117,8 @@ ${toolchain.summary()}
 
 ${skillList()}
 
+${toolList(pluginTools)}
+
 ${chosenGuides.map(g => g.text).join('\n\n')}
 
 ${instructions}`;
@@ -142,9 +151,9 @@ class ActionParser {
         if (i < 0) { if (this.buf) ev.push({ type: 'text', text: this.buf }); this.buf = ''; break; }
         if (i > 0) { ev.push({ type: 'text', text: this.buf.slice(0, i) }); this.buf = this.buf.slice(i); }
         // a closing tag with nothing open (the model's leftovers): drop it
-        const stray = /^<\/(plan|file|edit|run|read|list|open|remember|preview|template|skill|delegate|newskill|find|replace)>/.exec(this.buf);
+        const stray = /^<\/(plan|file|edit|run|read|list|open|remember|preview|template|skill|delegate|newskill|tool|find|replace)>/.exec(this.buf);
         if (stray) { this.buf = this.buf.slice(stray[0].length); continue; }
-        const m = /^<(plan|file|edit|run|read|list|open|remember|preview|template|skill|delegate|newskill)\b([^>]*?)(\/?)>/.exec(this.buf);
+        const m = /^<(plan|file|edit|run|read|list|open|remember|preview|template|skill|delegate|newskill|tool)\b([^>]*?)(\/?)>/.exec(this.buf);
         if (m) {
           this.buf = this.buf.slice(m[0].length);
           const attrs = parseAttrs(m[2]);
@@ -200,6 +209,7 @@ function tagStatus(tag, attrs = {}) {
     case 'skill': return 'Loading a skill';
     case 'remember': return 'Saving to memory';
     case 'newskill': return 'Proposing a skill';
+    case 'tool': return `Using ${attrs.name || 'a plugin tool'}`;
     default: return 'Working';
   }
 }
@@ -315,7 +325,7 @@ function insideProject(cwd, p, full) {
 // Reading may also look inside installed skills and Dinos ASW's templates.
 function readable(cwd, p, full) {
   const abs = path.resolve(cwd, (p || '').replace(/^["']|["']$/g, ''));
-  if (p && (isInside(skills.SKILLS_DIR, abs) || isInside(TEMPLATES_DIR, abs))) return abs;
+  if (p && (isInside(skills.SKILLS_DIR, abs) || isInside(TEMPLATES_DIR, abs) || isInside(path.join(APP_DIR, 'docs'), abs))) return abs;
   return insideProject(cwd, p, full);
 }
 
@@ -583,7 +593,7 @@ export async function run(ctx) {
   const special = chosen.filter(g => g.name !== 'general.md').map(g => g.name.replace(/\.md$/, ''));
   if (special.length) ctx.addItem({ type: 'note', text: `Following the ${special.map(s => (s === 'cpp' ? 'C++' : s[0].toUpperCase() + s.slice(1))).join(' + ')} guide` });
 
-  const system = forThisSystem(systemPrompt(chat.cwd, ctx.instructions, chosen, { canPropose: !!ctx.proposeSkill }));
+  const system = forThisSystem(systemPrompt(chat.cwd, ctx.instructions, chosen, { canPropose: !!ctx.proposeSkill, pluginTools: ctx.pluginTools || [] }));
   const store = ctx.store || chat;   // a team helper keeps its own conversation and plan
   let history = store.localHistory || [];
   history.push({ role: 'user', content: ctx.text });
@@ -630,7 +640,7 @@ export async function run(ctx) {
 
   const noteChange = rel => {
     turn.changes++;
-    if (CODE_EXT.test(rel)) { turn.codeChanged = true; turn.verified = false; turn.changedCode.add(rel); }
+    if (CODE_EXT.test(rel) || /\.song$/i.test(rel)) { turn.codeChanged = true; turn.verified = false; turn.changedCode.add(rel); }
   };
 
   const newCard = (name, input) => ctx.addItem({ type: 'tool', id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, input, status: 'running' });
@@ -640,6 +650,14 @@ export async function run(ctx) {
     const cmds = [];
     const bad = [...turn.changedCode, ...sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i).map(f => path.relative(chat.cwd, f).replace(/\\/g, '/'))].filter(f => !toolchain.safeName(f));
     if (bad.length) return { ok: false, message: unsafeNames(bad) };
+    if ([...turn.changedCode].some(f => /\.song$/i.test(f))) {
+      const problems = songProblems(chat.cwd);
+      if (problems) {
+        turn.failedBuilds++;
+        turn.failStreak++;
+        return { ok: false, message: `Dinos ASW checked your song and some lines can't be read:\n${problems}\n\nFix them by writing the whole song again with <file>.` };
+      }
+    }
     const cpp = sourceFiles(chat.cwd, /\.(cpp|cc|cxx)$/i);
     if (cpp.length && [...turn.changedCode].some(f => /\.(cpp|cc|cxx|h|hpp)$/i.test(f))) {
       const text = cpp.map(f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
@@ -829,6 +847,11 @@ export async function run(ctx) {
           const timeoutMs = attrs.timeout ? Math.min(180, Math.max(1, Number(attrs.timeout) || 5)) * 1000
             : isProgram ? PROGRAM_TIMEOUT : COMMAND_TIMEOUT;
           ctx.updateItem(idx, { input: { command } });
+          const asTool = ctx.pluginTools?.find(p => p.name === command.split(/[\s({]/)[0]);
+          if (asTool) throw new Error(`${asTool.name} isn't a terminal command, it's a tool. Write this instead, with real values: ${toolExample(asTool)}`);
+          if (/\.song\b/i.test(command) && !/^\s*(cat|type|ls|dir|head|tail|grep)\b/i.test(command)) {
+            throw new Error('Not run: there is no program for .song files. The Music Studio already shows and plays the song: the user presses Play there. If the song is written, just say so.');
+          }
           if (turn.failed.get(command) === turn.changes) {
             throw new Error('Not run: this exact command already failed and nothing changed since. Fix the cause first, or use a different approach (see "Tools on this PC").');
           }
@@ -890,6 +913,7 @@ export async function run(ctx) {
             results.push(overnight ? 'Not opened: the user is asleep. Keep working.' : 'Not opened: you\'re a helper, so the lead decides what to show the user. If your task is done, write your short report and stop.');
             return;
           }
+          if (/\.song$/i.test(attrs.path || '')) throw new Error('Not opened: the Music Studio already shows the song, and the user presses Play there.');
           const deny = await allowed('open', idx, 'Open', { file_path: attrs.path });
           if (deny) throw new Error(deny);
           const abs = insideProject(chat.cwd, attrs.path, full);
@@ -903,6 +927,7 @@ export async function run(ctx) {
           const builtExe = /-Fe:?\s*"?([\w.-]+\.exe)/i.exec(turn.lastBuild)?.[1];
           const guess = [builtExe, 'game.exe', 'index.html'].find(f => f && fs.existsSync(path.join(chat.cwd, f)));
           const target = attrs.url || attrs.path || guess;
+          if (/\.song$/i.test(target || '')) throw new Error('There is nothing to preview: the Music Studio already shows the song, and the user presses Play there. If it is written, just say so.');
           if (!target) throw new Error('Say what to preview, like <preview path="game.exe"/> or <preview path="index.html"/>.');
           if (!attrs.path && !attrs.url) ctx.updateItem(idx, { input: { file_path: target } });
           if (/\.exe$/i.test(target)) {   // previewing a program means running it
@@ -976,6 +1001,20 @@ export async function run(ctx) {
             .catch(err => ({ ok: false, text: String(err?.message || err) }))
             .then(r => ({ r, idx, agent })));
           needsReply = true;
+        } else if (tag === 'tool') {
+          const t = ctx.pluginTools?.find(p => p.name === attrs.name || p.name.endsWith(`_${attrs.name}`));
+          if (!t) throw new Error(`There's no tool "${attrs.name}". Tools: ${ctx.pluginTools?.map(p => p.name).join(', ') || 'none'}.`);
+          let args = {};
+          if (body.trim()) {
+            try { args = JSON.parse(body.trim()); } catch { throw new Error('The text inside <tool> must be JSON, like {"file": "model.py"}.'); }
+          }
+          ctx.updateItem(idx, { name: t.name, input: args });
+          if (!(await t.approve(args))) throw new Error('The user did not allow this.');
+          const r = await t.call(args);
+          ctx.updateItem(idx, { status: r.ok ? 'done' : 'error', result: r.text.slice(0, 8000) });
+          if (r.ok) turn.okChecks++;
+          results.push(`<result of="tool" name="${t.name}">\n${clipOut(r.text)}\n</result>`);
+          needsReply = true;
         } else if (tag === 'newskill') {
           // shows in the chat as a proposal the user approves or declines
           if (!ctx.proposeSkill) throw new Error('Only the lead AI can propose skills. Mention the idea in your report instead.');
@@ -999,16 +1038,16 @@ export async function run(ctx) {
       }
     };
 
-    const CARD = { file: 'Write', edit: 'Edit', run: 'Bash', read: 'Read', list: 'LS', open: 'Open', remember: 'Remember', preview: 'Preview', template: 'Template', skill: 'Skill', delegate: 'Delegate' };
+    const CARD = { file: 'Write', edit: 'Edit', run: 'Bash', read: 'Read', list: 'LS', open: 'Open', remember: 'Remember', preview: 'Preview', template: 'Template', skill: 'Skill', delegate: 'Delegate', tool: 'Plugin' };
     const cardInput = (tag, attrs) => (tag === 'run' ? { command: '' } : tag === 'remember' ? { fact: '' }
       : tag === 'delegate' ? { agent: attrs.to || attrs.agent || '', task: '' }
-      : tag === 'list' ? { path: attrs.path || '.' } : tag === 'template' || tag === 'skill' ? { name: attrs.name || '' }
+      : tag === 'list' ? { path: attrs.path || '.' } : tag === 'tool' ? {} : tag === 'template' || tag === 'skill' ? { name: attrs.name || '' }
         : { file_path: attrs.path || attrs.url, content: '' });
 
     // Code shown in ``` blocks under a file name is saved for the model, before it runs or opens anything.
     let looseSaved = 0;
     const flushLoose = async () => {
-      const text = raw.replace(/<file\b[\s\S]*?(<\/file>|$)/g, '').replace(/<(edit|run|plan|remember|delegate|newskill)\b[\s\S]*?(<\/\1>|$)/g, '');
+      const text = raw.replace(/<file\b[\s\S]*?(<\/file>|$)/g, '').replace(/<(edit|run|plan|remember|delegate|newskill|tool)\b[\s\S]*?(<\/\1>|$)/g, '');
       for (const f of looseFiles(text)) {
         const key = f.path.replace(/^\.\//, '');
         if (written.has(key)) continue;
@@ -1184,7 +1223,7 @@ export async function run(ctx) {
       if (turn.cycles >= 2) stuck = 'the local model kept switching between the same versions of the code';
     }
     const doneSteps = turn.plan?.filter(s => s.status === 'completed').length || 0;
-    const learned = freshLooks > 0 || signature.some(s => /^(preview|template|skill|delegate):/.test(s));
+    const learned = freshLooks > 0 || signature.some(s => /^(preview|template|skill|delegate|tool):/.test(s));
     turn.idle = changed || doneSteps > turn.doneSteps || learned ? 0 : turn.idle + 1;
     turn.doneSteps = doneSteps;
     if (!stuck && turn.idle >= 3) stuck = 'the local model stopped making progress (its last few steps changed nothing)';

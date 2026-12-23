@@ -221,10 +221,19 @@ export async function run(ctx) {
     };
   }
 
-  for await (const m of query({ prompt: ctx.text, options })) {
-    if (m.parent_tool_use_id) continue;   // skip helper-agent internals
+  const run = query({ prompt: ctx.text, options });
+  for await (const m of run) {
+    if (m.parent_tool_use_id) {
+      // a sub-agent's own messages stay out of the chat; its tool calls show in the agent map
+      if (m.type === 'assistant') {
+        for (const b of m.message.content) if (b.type === 'tool_use') ctx.taskStep?.(m.parent_tool_use_id, b.id, b.name, b.input);
+      }
+      continue;
+    }
 
-    if (m.type === 'system' && m.subtype === 'init') {
+    if (m.type === 'system' && m.subtype?.startsWith('task_')) {
+      ctx.task?.(m, () => run.stopTask(m.task_id));
+    } else if (m.type === 'system' && m.subtype === 'init') {
       ctx.setSession(m.session_id);
     } else if (m.type === 'rate_limit_event') {
       if (baseOf(provider) === 'sub') ctx.noteRateLimit(m.rate_limit_info);

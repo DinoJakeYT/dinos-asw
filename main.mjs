@@ -6,7 +6,7 @@ import {
   settings, saveSettings, setKey, keyHint, parseModel, engineFor, migrateFromClaude2, PROVIDERS,
   ACCOUNT_BASES, baseOf, accountDir, syncAccounts, WIN, which,
 } from './lib/config.mjs';
-import { app, BrowserWindow, ipcMain, shell, dialog, Menu, powerSaveBlocker, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, shell, dialog, Menu, powerSaveBlocker, Notification, nativeTheme } from 'electron';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -21,6 +21,8 @@ import * as libs from './lib/libs.mjs';
 import * as overnight from './lib/overnight.mjs';
 import * as teams from './lib/teams.mjs';
 import * as plugins from './lib/plugins.mjs';
+import * as agents from './lib/agents.mjs';
+import { parseSong, songFiles, SONG_GUIDE } from './lib/song.mjs';
 import * as checkpoints from './lib/checkpoints.mjs';
 import * as localModels from './lib/models.mjs';
 import * as updater from './lib/updater.mjs';
@@ -40,6 +42,8 @@ const MAX_RESULT_CHARS = 8000;
 const PKG = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8'));
 const APP_ID = app.isPackaged ? 'com.dinojakeyt.hatch' : 'Dinos ASW';
 if (WIN) app.setAppUserModelId(APP_ID);
+// many Linux desktops don't tell apps they're dark, which left the app in its light colors there
+if (process.platform === 'linux') nativeTheme.themeSource = 'dark';
 if (!app.requestSingleInstanceLock()) app.quit();
 migrateFromClaude2();
 
@@ -66,6 +70,7 @@ function loadChat(id) {
   try {
     const chat = JSON.parse(fs.readFileSync(chatFile(id), 'utf8'));
     chat.sessions ||= {};
+    agents.endTurn(chat);
     chat.permission ||= settings.defaultPermission;
     // nothing is running right after loading: Dinos ASW was closed mid-step last time
     for (const it of chat.items) {
@@ -124,6 +129,20 @@ function send(channel, payload) {
   if (channel === 'chat:event') remote.broadcast(channel, payload);   // phones see the chats live too
 }
 const emit = (chatId, ev) => send('chat:event', { chatId, ...ev });
+
+// ---------- desktop notifications ----------
+// Only while the window isn't the one being used, and never for turns a helper or overnight run makes.
+function notify(chat, title, body = chat.title) {
+  if (settings.notifications === false || !Notification.isSupported() || (win && !win.isDestroyed() && win.isFocused())) return;
+  const n = new Notification({ title, body: String(body).slice(0, 180), icon: ICON });
+  n.on('click', () => {
+    if (win?.isMinimized()) win.restore();
+    win?.show();
+    win?.focus();
+    send('open-chat', chat.id);
+  });
+  n.show();
+}
 
 // ---------- live activity: who is working on what right now (the bar above the message box) ----------
 
@@ -190,6 +209,10 @@ function sessionKey(provider) {
 
 // ---------- running a turn ----------
 
+const ABOUT_MUSIC = /\b(music|song|songs|melody|beat|beats|soundtrack|tune|jingle|chiptune|lo-?fi)\b|\.song\b/i;
+const musicNote = (chat, text) => (ABOUT_MUSIC.test([text, ...chat.items.filter(i => i.type === 'user').slice(-3).map(i => i.text)].join('\n')) || chat.music || songFiles(chat.cwd).length
+  ? `\n\n${SONG_GUIDE}` : '');
+
 function pushItem(chat, item) {
   chat.items.push(item);
   emit(chat.id, { kind: 'item-add', index: chat.items.length - 1, item });
@@ -229,6 +252,42 @@ const steerNote = texts => [
 
 const limit = (permission, noFull) => (noFull && permission === 'full' ? 'edits' : permission);
 
+// the agent map changes often while agents work, so the window hears about it a few times a second at most
+const agentTimers = new Map();
+function agentsChanged(chat) {
+  saveSoon(chat);
+  if (agentTimers.has(chat.id)) return;
+  agentTimers.set(chat.id, setTimeout(() => {
+    agentTimers.delete(chat.id);
+    emit(chat.id, { kind: 'agents', agents: chat.agents, leadTokens: chat.leadTokens || 0 });
+  }, 300));
+}
+
+// Claude's own sub-agents and background tasks, as its engine reports them.
+function noteTask(chat, m, { itemIndex, owner, stop }) {
+  if (m.subtype === 'task_started') {
+    if (m.ambient || m.skip_transcript) return;
+    const kind = m.task_type === 'local_bash' || m.task_type === 'monitor' ? 'task' : 'agent';
+    // a command Claude is simply waiting on isn't something to watch
+    if (kind === 'task' && !m.is_backgrounded) return;
+    agents.add(chat, {
+      id: m.task_id, kind, title: m.description, detail: kind === 'task' ? 'shell' : m.subagent_type || 'sub-agent',
+      toolUseId: m.tool_use_id, itemIndex, parent: m.parent_task_id || owner || null,
+    }, stop);
+  } else {
+    const node = agents.find(chat, m.task_id);
+    if (!node) return;
+    const patch = {};
+    if (m.usage) patch.tokens = m.usage.total_tokens;
+    const status = m.subtype === 'task_updated' ? m.patch?.status : m.status;
+    if (status === 'completed') patch.status = 'done';
+    else if (status === 'failed') patch.status = 'error';
+    else if (status === 'stopped' || status === 'killed') patch.status = 'stopped';
+    agents.set(chat, node.id, patch);
+  }
+  agentsChanged(chat);
+}
+
 // session: a turn something else runs ({ abort, overnight?, helper? }): an overnight session or a
 // team helper doing a task for the lead. No user bubble, the caller owns the running state, and
 // errors are thrown back to it. userIdx: the user's message this turn answers, when it's already shown.
@@ -258,7 +317,12 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   const addItem = item => {
     if (item.type === 'assistant' || item.type === 'tool') item.by = provider;
     if (label && item.type !== 'user') Object.assign(item, label);
-    return pushItem(chat, item);
+    const index = pushItem(chat, item);
+    if (session?.node && item.type !== 'user') {
+      session.node.items.push(index);
+      agentsChanged(chat);
+    }
+    return index;
   };
   const updateItem = (index, patch) => {
     Object.assign(chat.items[index], patch);
@@ -317,7 +381,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     permission: fromPlugin ? 'readonly' : limit(PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission, runs.get(chat.id)?.noFull),
     text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}` : `${aside}${text}`,
     instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
-      + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : ''),
+      + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : '')
+      + (provider === 'local' && engineName === 'local' ? '' : musicNote(chat, text)),
     // where the local engine keeps its conversation and plan
     store: helper ? ((chat.helperState ||= {})[helper.name] ||= {}) : chat,
     // leads can hand work to their helpers
@@ -342,6 +407,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       }
       const id = skills.skillId(name);
       addItem({ type: 'tool', id: `skill-${Date.now()}`, name: 'SkillProposal', status: 'pending', input: { name: id, description: desc, body, replaces: skills.exists(id) } });
+      notify(chat, 'An AI is proposing a skill');
       return { ok: true, text: `Sent the skill "${id}" to the user for approval (it shows in the chat). Carry on with your work; don't wait for the answer.` };
     } : null,
     // the lead (never a helper) can set up a team for this chat when the user asks; the user approves it in the chat
@@ -362,6 +428,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
         out.push({ name: n, model, role: String(h.role || '').trim().slice(0, 200) });
       }
       addItem({ type: 'tool', id: `team-${Date.now()}`, name: 'TeamProposal', status: 'pending', input: { name: teamName, lead: chat.model, helpers: out } });
+      notify(chat, 'An AI is proposing a team');
       return { ok: true, text: `Sent the team "${teamName}" to the user for approval (it shows in the chat). Don't start delegating yet: once they approve, this chat becomes a team chat with you as the lead, and your next turn has the delegate tool.` };
     } : null,
     sessionId: chat.sessions[key] || null,
@@ -386,13 +453,32 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       let idx = findTool(toolUseId);
       if (idx < 0) idx = addItem({ type: 'tool', id: toolUseId, name: toolName, input, status: 'running' });
       updateItem(idx, { input, perm: { reqId, status: 'pending' } });
+      notify(chat, 'Waiting for your approval');
       return new Promise(resolve => {
         pendingPerms.set(reqId, { chatId: chat.id, resolve, idx });
         signal?.addEventListener('abort', () => { if (pendingPerms.delete(reqId)) resolve(false); });
       });
     },
     setSession: id => { if (id) chat.sessions[key] = id; },
-    reportUsage: t => { usage.recordTurn(provider, t); send('usage:changed'); },
+    reportUsage: t => {
+      usage.recordTurn(provider, t);
+      send('usage:changed');
+      const used = (t.input || 0) + (t.output || 0);
+      if (session?.node) session.node.tokens += used;
+      else chat.leadTokens = (chat.leadTokens || 0) + used;
+      agentsChanged(chat);
+    },
+    // sub-agents and background tasks (Claude's engine only: the others don't report theirs)
+    task: (event, stop) => {
+      const at = findTool(event.tool_use_id);
+      noteTask(chat, event, { itemIndex: at, owner: session?.node?.id, stop });
+    },
+    taskStep: (toolUseId, id, name, input) => {
+      const node = chat.agents?.find(n => n.toolUseId === toolUseId);
+      if (!node) return;
+      agents.step(node, id, name, input);
+      agentsChanged(chat);
+    },
     noteRateLimit: info => { usage.noteClaudeRateLimit(info, provider); send('usage:changed'); },
     fail: (message, { replacesLastReply } = {}) => {
       reported = true;
@@ -408,7 +494,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   };
 
   try {
-    ctx.pluginTools = NO_HATCH_TOOLS.includes(engineName) || engineName === 'local' ? [] : pluginTools(chat, ctx);
+    ctx.pluginTools = NO_HATCH_TOOLS.includes(engineName) ? [] : pluginTools(chat, ctx);
     let result = await engine.run(ctx);
     // the lead finished its turn while helpers are still working: wait for them, then let it check their work
     while (ctx.team?.background && !abort.signal.aborted && jobsPending(chat)) {
@@ -440,12 +526,17 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     });
     activityNow(null);
     if (!session) {
+      agents.endTurn(chat);
+      agentsChanged(chat);
       runs.delete(chat.id);
       teamJobs.delete(chat.id);
       clearActivity(chat.id);
       emit(chat.id, { kind: 'status', running: false });
       const reply = chat.items.slice(start).filter(i => i.type === 'assistant').map(i => i.text).join('\n\n');
       plugins.emit('turn-end', { chatId: chat.id, title: chat.title, reply });
+      if (!abort.signal.aborted && !chat.inbox?.length) {
+        notify(chat, chat.items.slice(start).some(i => i.type === 'error') ? 'Something went wrong' : 'Finished', chat.title);
+      }
       // messages that arrived too late for this turn start the next one
       if (chat.inbox?.length) {
         const queued = chat.inbox.splice(0);
@@ -514,7 +605,18 @@ async function runHelper(chat, team, name, task, parent) {
   if (slots.get(key)?.used.size >= (onGpu || !parallel ? 1 : MAX_COPIES)) {
     setActivity(chat.id, helper.name, helper.model, onGpu ? 'Waiting for the GPU (a local model is busy)' : 'Waiting its turn');
   }
+  // each helper can be stopped on its own from the agent map; stopping the chat stops them all
+  const own = new AbortController();
+  const stopAll = () => own.abort();
+  parent.abort.signal.addEventListener('abort', stopAll);
+  const node = agents.add(chat, {
+    id: `helper-${crypto.randomUUID()}`, kind: 'helper', title: `${helper.name}: ${task}`, detail: helper.model,
+    status: slots.get(key)?.used.size >= (onGpu || !parallel ? 1 : MAX_COPIES) ? 'waiting' : 'running', items: [], task,
+  }, stopAll);
+  agentsChanged(chat);
   const slot = await takeSlot(key, onGpu || !parallel ? 1 : MAX_COPIES);
+  agents.set(chat, node.id, { status: 'running' });
+  agentsChanged(chat);
   const me = slot === 1 ? helper : { ...helper, name: `${helper.name} #${slot}` };
   if (me !== helper) setActivity(chat.id, helper.name, helper.model, null);
   const active = activeHelpers.get(chat.id) || new Set();
@@ -524,20 +626,29 @@ async function runHelper(chat, team, name, task, parent) {
   active.add(run);
   if (active.size > 1) for (const r of active) r.overlapped = true;
   try {
-    if (parent.abort.signal.aborted) return { ok: false, text: 'Stopped.' };
+    if (own.signal.aborted) return { ok: false, text: 'Stopped.' };
     const files = teams.snapshot(chat.cwd);
     const start = chat.items.length;
     let result = null;
     let error = '';
     try {
-      result = await runTurn(chat, teams.helperPrompt(me, team, task), { abort: parent.abort, overnight: parent.overnight, helper: me });
+      result = await runTurn(chat, teams.helperPrompt(me, team, task), { abort: own, overnight: parent.overnight, helper: me, node });
     } catch (err) {
       error = String(err?.message || err);
     }
     const mine = chat.items.slice(start).filter(i => i.agent === me.name);
     const changes = run.overlapped ? teams.filesFromItems(mine, chat.cwd) : teams.changedSince(chat.cwd, files);
-    return { ...teams.report(me, mine, changes, result, error), agent: me.name, provider, model: me.model };
+    const report = teams.report(me, mine, changes, result, error);
+    agents.set(chat, node.id, { status: own.signal.aborted ? 'stopped' : report.ok ? 'done' : 'error' });
+    const stoppedByUser = own.signal.aborted && !parent.abort.signal.aborted;
+    return {
+      ...report, agent: me.name, provider, model: me.model,
+      ...(stoppedByUser ? { ok: false, text: `The user stopped ${me.name} from the agent map. ${report.text}` } : {}),
+    };
   } finally {
+    parent.abort.signal.removeEventListener('abort', stopAll);
+    if (agents.running(node)) agents.set(chat, node.id, { status: own.signal.aborted ? 'stopped' : 'error' });
+    agentsChanged(chat);
     active.delete(run);
     if (!active.size) activeHelpers.delete(chat.id);
     freeSlot(key, slot);
@@ -617,11 +728,7 @@ async function startOvernight(chat, { goal, until }) {
     runs.delete(chat.id);
     saveChat(chat);
     emit(chat.id, { kind: 'status', running: false });
-    if (Notification.isSupported()) {
-      const n = new Notification({ title: 'Dinos ASW: overnight work finished', body: chat.title, icon: ICON });
-      n.on('click', () => { win?.show(); win?.focus(); send('open-chat', chat.id); });
-      n.show();
-    }
+    notify(chat, 'Overnight work finished');
   }
 }
 
@@ -658,7 +765,7 @@ ipcMain.handle('chat:get', (_e, id) => {
 ipcMain.handle('chat:send', (_e, args) => sendToChat(args));
 
 // A message from the window or a phone: starts a turn (and a new chat when there's no chatId).
-function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false }) {
+function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note }) {
   let chat = chatId && loadChat(chatId);
   if (!chat) {
     const id = crypto.randomUUID();
@@ -672,6 +779,7 @@ function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = fa
     chats.set(id, chat);
     saveChat(chat);
   }
+  if (music) chat.music = true;   // started or continued in the Music tab: it gets the song format
   // the AI is working: the message waits for its next step
   if (runs.has(chat.id)) {
     const idx = pushItem(chat, { type: 'user', text, model: chat.model, queued: 'waiting' });
@@ -682,11 +790,18 @@ function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = fa
   if (team !== undefined) chat.team = team || null;
   if (permission) chat.permission = permission;
   if (fromPhone) chat.phoneText = text;
+  if (note) noteForAI(chat, String(note).slice(0, 3000));   // details the chat doesn't need to show
   runTurn(chat, text);
   return { chatId: chat.id, chat: { ...chat, running: true } };
 }
 
 ipcMain.handle('chat:stop', (_e, id) => { runs.get(id)?.abort.abort(); });
+ipcMain.handle('agents:stop', (_e, chatId, id) => {
+  const chat = loadChat(chatId);
+  if (!chat || !agents.stop(chat, id)) return false;
+  agentsChanged(chat);
+  return true;
+});
 
 ipcMain.handle('chat:set', (_e, id, patch) => {
   const chat = loadChat(id);
@@ -749,6 +864,60 @@ async function redoChat(id, index) {
     return { error: err.message };
   }
 }
+
+// ---------- IPC: the Music Studio ----------
+
+// live: a song the AI is still writing, taken from its card in the chat
+// every chat's songs, newest first, for the Music tab
+function allSongs() {
+  const found = new Map();   // by file path: chats can share a folder
+  for (const { id } of listChats()) {
+    const chat = loadChat(id);
+    if (!chat?.cwd) continue;
+    for (const f of songFiles(chat.cwd)) {
+      const file = path.join(chat.cwd, f.name);
+      if (!found.has(file)) found.set(file, { file, name: f.name, mtime: f.mtime, chat: id, title: chat.title });
+    }
+  }
+  return [...found.values()].sort((a, b) => b.mtime - a.mtime).slice(0, 100).map(({ file, mtime, ...s }) => {
+    let text = '';
+    try { text = fs.readFileSync(file, 'utf8'); } catch {}
+    return { ...s, song: parseSong(text) };
+  });
+}
+
+// id '*' is the Music tab: every chat's songs, with the live one taken from the chat open beside it
+ipcMain.handle('music:get', (_e, id, live, openId) => {
+  const all = id === '*';
+  const chat = all ? openId && loadChat(openId) : loadChat(id);
+  if (!chat?.cwd) return { songs: all ? allSongs() : [] };
+  const songs = all ? allSongs() : songFiles(chat.cwd).map(f => {
+    let text = '';
+    try { text = fs.readFileSync(path.join(chat.cwd, f.name), 'utf8'); } catch {}
+    return { name: f.name, song: parseSong(text) };
+  });
+  if (live?.text) {
+    const name = String(live.name || 'new.song');
+    const song = parseSong(String(live.text).replace(/[^\n]*$/, ''));   // the last line may be half written
+    song.errors.length = 0;
+    const at = songs.findIndex(s => (!all || s.chat === chat.id) && (s.name === name || s.name.endsWith(`/${name}`)));
+    if (at >= 0) songs[at] = { ...songs[at], song, writing: true };
+    else songs.unshift({ name, song, writing: true, ...(all ? { chat: chat.id, title: chat.title } : {}) });
+  }
+  return { songs };
+});
+
+ipcMain.handle('music:export', (_e, id, name, bytes) => {
+  const chat = loadChat(id);
+  if (!chat || !songFiles(chat.cwd).some(f => f.name === name)) return { error: 'That song isn\'t in the project folder any more.' };
+  const out = name.replace(/\.song$/i, '.wav');
+  try {
+    fs.writeFileSync(path.join(chat.cwd, out), Buffer.from(bytes));
+  } catch (err) {
+    return { error: err.message };
+  }
+  return { name: out };
+});
 
 // ---------- IPC: playing what was built ----------
 
@@ -969,7 +1138,7 @@ ipcMain.handle('openrouter:models', async () => {
 
 // ---------- IPC: settings, usage, memory ----------
 
-const EDITABLE = ['ollamaUrl', 'localEngine', 'localContext', 'localThinking', 'visionModel', 'custom', 'extraModels', 'favorites', 'defaultPermission', 'budgets', 'stopAtBudget', 'showUsageMeter', 'memory', 'teams'];
+const EDITABLE = ['ollamaUrl', 'localEngine', 'localContext', 'localThinking', 'visionModel', 'custom', 'extraModels', 'favorites', 'defaultPermission', 'budgets', 'stopAtBudget', 'showUsageMeter', 'memory', 'teams', 'notifications'];
 
 ipcMain.handle('settings:get', () => {
   const out = Object.fromEntries(EDITABLE.map(k => [k, settings[k]]));
@@ -1045,6 +1214,35 @@ ipcMain.handle('plugins:set', (_e, id, on) => plugins.setEnabled(String(id), !!o
 ipcMain.handle('plugins:reload', () => plugins.reload());
 ipcMain.handle('plugins:examples', () => plugins.addExamples());
 ipcMain.handle('plugins:open', () => shell.openPath(plugins.PLUGINS_DIR));
+ipcMain.handle('plugins:setting', (_e, id, key, value) => plugins.setSetting(String(id), String(key), value));
+
+// Plugins an AI wrote in this chat's project folder (the folder itself, or one inside it).
+function pluginDrafts(chat) {
+  if (!chat?.cwd) return [];
+  let subs = [];
+  try { subs = fs.readdirSync(chat.cwd, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch {}
+  return ['', ...subs].filter(d => fs.existsSync(path.join(chat.cwd, d, 'plugin.json'))).slice(0, 10)
+    .map(d => ({ folder: d, name: d || path.basename(chat.cwd) }));
+}
+ipcMain.handle('plugins:docs', () => path.join(APP_DIR, 'docs', 'PLUGINS.md'));
+ipcMain.handle('plugins:drafts', (_e, chatId) => pluginDrafts(chatId && loadChat(chatId)));
+ipcMain.handle('plugins:install', async (_e, chatId, folder) => {
+  let from = null;
+  if (typeof folder === 'string') {
+    const chat = loadChat(chatId);
+    if (pluginDrafts(chat).some(d => d.folder === folder)) from = path.join(chat.cwd, folder);
+  } else {
+    const r = await dialog.showOpenDialog(win, { title: 'Pick a plugin folder (it has a plugin.json)', properties: ['openDirectory'] });
+    if (!r.canceled) from = r.filePaths[0];
+  }
+  if (!from) return { plugins: plugins.list() };
+  try {
+    const r = await plugins.install(from);
+    return { ...r, plugins: plugins.list() };
+  } catch (err) {
+    return { error: err.message, plugins: plugins.list() };
+  }
+});
 
 // Plugin tools for one turn. Claude asks permission through its own check; for Codex and Gemini, which
 // run Dinos ASW's tools without asking, "approve" does the asking.
@@ -1281,6 +1479,7 @@ app.whenReady().then(() => {
   remote.init(phoneApi, () => send('remote:changed'));
   plugins.init({
     sendMessage: sendFromPlugin,
+    changed: () => send('plugins:changed'),
     listChats: () => listChats().map(c => ({ id: c.id, title: c.title, model: c.model, updatedAt: c.updatedAt })),
   });
 });

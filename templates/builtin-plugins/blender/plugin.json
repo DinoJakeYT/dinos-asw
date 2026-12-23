@@ -1,0 +1,9 @@
+{
+  "name": "Blender",
+  "description": "Lets the AIs run Blender scripts and render pictures of 3D models, in the background without opening Blender's window. Needs Blender installed.",
+  "version": "1.0.0",
+  "main": "index.mjs",
+  "settings": [
+    { "key": "path", "label": "Where Blender is (leave empty to find it)", "placeholder": "C:\\Program Files\\Blender Foundation\\Blender 5.0\\blender.exe" }
+  ]
+}
