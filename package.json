@@ -1,7 +1,7 @@
 {
   "name": "dinos-asw",
   "productName": "Dinos ASW",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Dinos Agentic Swarm Worker: a desktop app where Claude, ChatGPT, Gemini and local models build things in your project folders, alone or as a team.",
   "author": "DinoJakeYT",
   "license": "GPL-3.0-only",
