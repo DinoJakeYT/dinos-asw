@@ -87,7 +87,8 @@ async function addFiles(files) {
     const name = pasted && /^image\.\w+$/i.test(file.name) ? `pasted-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.${file.name.split('.').pop()}` : file.name;
     const kind = ATTACH_IMAGE.test(name) ? 'image' : ATTACH_VIDEO.test(name) ? 'video' : null;
     if (!kind) { problems.push(`${name} isn't a photo or video.`); continue; }
-    if (file.size > 500 * 1024 * 1024) { problems.push(`${name} is over 500 MB.`); continue; }
+    // videos from disk can be any size (see lib/attach.mjs)
+    if (file.size > 500 * 1024 * 1024 && !(kind === 'video' && !pasted)) { problems.push(`${name} is over 500 MB.`); continue; }
     if (attachments.length + attaching >= 10) { problems.push('Up to 10 files fit in one message.'); break; }
     attaching++;
     renderAttachments();
@@ -135,7 +136,15 @@ function takeAttachments() {
 
 $('attachList').addEventListener('click', e => {
   const i = e.target.closest('[data-remove]')?.dataset.remove;
-  if (i === undefined) return;
+  if (i === undefined) {
+    const a = attachments[[...$('attachList').children].indexOf(e.target.closest('.att'))];
+    if (!a) return;
+    if (a.kind === 'video') return void (a.path && viewImage(fileUrl(a.path), a.path, a.name));
+    if (a.path) return void viewImage(fileUrl(a.path), a.path, a.name);
+    const reader = new FileReader();   // a pasted picture has no file yet (and the page only shows data: addresses)
+    reader.onload = () => viewImage(reader.result, '', a.name);
+    return void reader.readAsDataURL(new Blob([a.data], { type: `image/${a.name.split('.').pop().toLowerCase()}` }));
+  }
   attachments.splice(Number(i), 1);
   renderAttachments();
 });

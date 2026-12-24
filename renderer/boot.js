@@ -43,6 +43,7 @@ window.addEventListener('focus', () => {
   state.settings = await api.getSettings();
   newChat();
   await Promise.all([loadConnections(), loadUsage()]);
+  renderUsageMeter();   // now the accounts are known too
   // first run: a starter team (lead + a local coder), so teams show up in the AI menu
   if (state.settings.teams == null) {
     const t = starterTeam('');

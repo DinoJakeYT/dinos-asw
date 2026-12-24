@@ -93,7 +93,7 @@ function renderSettingsAccounts() {
     const plan = st.plan ? ` · ${st.plan[0].toUpperCase()}${st.plan.slice(1)} plan` : '';
     const missing = !st.signedIn && st.missing;
     const statusText = signing ? (p === 'agy' ? 'Finish signing in in your browser…' : 'Finish signing in in the sign-in window…')
-      : st.signedIn ? `Signed in${plan}` : err || missing || 'Not signed in';
+      : st.signedIn ? `Signed in${st.email ? ` as ${st.email}` : ''}${plan}` : err || missing || 'Not signed in';
     box.innerHTML = `
       <div class="title-line">${avatarSvg(PROVIDER_META[p].av)}${NAMES[p]}${p === 'agy' ? ' <span class="hint">subscription</span>' : ''}
         <span class="st ${st.signedIn ? 'good' : err ? 'bad' : ''}">${esc(statusText)}</span></div>
@@ -721,11 +721,13 @@ let updateStatus = { state: 'idle' };
 
 function updateText(s) {
   switch (s.state) {
-    case 'source': return 'Running from the source code: get updates with git pull';
+    case 'manual': return 'This copy can\'t update itself: get the new version from GitHub';
+    case 'updating': return 'Updating…';
+    case 'restart': return s.message;
     case 'checking': return 'Checking…';
     case 'latest': return 'You have the latest version';
     case 'downloading': return `Downloading Dinos ASW ${s.version || ''}… ${s.percent || 0}%`;
-    case 'ready': return `Dinos ASW ${s.version} is ready to install`;
+    case 'ready': return s.source ? `${s.count} new change${s.count === 1 ? '' : 's'} on GitHub` : `Dinos ASW ${s.version} is ready to install`;
     case 'error': return /404|latest\.yml|no published versions/i.test(s.message || '') ? 'No release on GitHub yet' : `Couldn't check for updates: ${s.message}`;
     default: return '';
   }
@@ -736,11 +738,16 @@ function renderUpdate() {
   if (appInfo) $('aboutVersion').textContent = appInfo.version;
   $('updateState').textContent = updateText(s);
   $('updateState').className = `st${s.state === 'ready' || s.state === 'latest' ? ' good' : s.state === 'error' ? ' bad' : ''}`;
-  $('updateCheck').disabled = ['source', 'checking', 'downloading', 'ready'].includes(s.state);
+  $('updateCheck').disabled = ['manual', 'checking', 'downloading', 'updating', 'restart'].includes(s.state) || (s.state === 'ready' && !s.source);
   $('updateInstall').hidden = s.state !== 'ready';
-  // the sidebar shows a ready update too, so it's not missed
-  els.updateBtn.hidden = s.state !== 'ready';
-  els.updateBtn.innerHTML = s.state === 'ready' ? `${svg(ICON.download)}<span>Dinos ASW ${esc(s.version)} is ready · Restart</span>` : '';
+  $('updateInstall').textContent = s.source ? 'Update and restart' : 'Restart and update';
+  if (s.source) $('updateHint').textContent = 'You\'re running the source code. Press Check now to see what\'s new on GitHub, and update only if you want to: no installer needed. Your own changes to the code are never overwritten.';
+  const changes = s.source && s.state === 'ready' ? s.changes : [];
+  $('updateChanges').hidden = !changes.length;
+  $('updateChanges').innerHTML = changes.map(c => `<li>${esc(c)}</li>`).join('');
+  // the sidebar shows a ready update too, so it's not missed (a source copy only updates from here)
+  els.updateBtn.hidden = s.state !== 'ready' || !!s.source;
+  els.updateBtn.innerHTML = s.state === 'ready' && !s.source ? `${svg(ICON.download)}<span>Dinos ASW ${esc(s.version)} is ready · Restart</span>` : '';
 }
 
 async function installUpdate() {
@@ -748,7 +755,7 @@ async function installUpdate() {
   if (busy.length) {
     const r = await confirmBox({
       title: 'Restart now?',
-      text: `${busy.length === 1 ? 'An AI is' : 'AIs are'} still working (${busy.map(c => `"${c.title}"`).join(', ')}). Restarting stops ${busy.length === 1 ? 'it' : 'them'}. The update also installs by itself the next time you close Dinos ASW.`,
+      text: `${busy.length === 1 ? 'An AI is' : 'AIs are'} still working (${busy.map(c => `"${c.title}"`).join(', ')}). Restarting stops ${busy.length === 1 ? 'it' : 'them'}.${updateStatus.source ? '' : ' The update also installs by itself the next time you close Dinos ASW.'}`,
       yes: 'Restart and update', danger: true,
     });
     if (!r.ok) return;

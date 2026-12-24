@@ -61,6 +61,8 @@ npm install
 npm start
 ```
 
+To get new changes later without installing anything, open **Settings > About**, press **Check now**, then **Update and restart**. It only updates when you ask, and it won't overwrite changes you've made to the code (`git pull` does the same by hand).
+
 Your chats, settings and keys live in `%APPDATA%\Dinos ASW`, and projects in `Documents\Dinos ASW Projects` (on Linux, `~/.config/Dinos ASW`). If you used Hatch, its data is moved over the first time you start Dinos ASW, and an existing `Documents\Hatch Projects` folder stays in use. API keys are encrypted with your system's own protection (Electron safeStorage).
 
 ## Making a release

@@ -312,6 +312,21 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ufile { position: relative; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); cursor: pointer; }
 .ufile img { display: block; max-width: 220px; max-height: 160px; min-width: 60px; }
 .ufile.plain { padding: 10px 14px; font-size: 13px; }
+.att img { cursor: zoom-in; }
+.ufile[data-image] { cursor: zoom-in; }
+.bubble img { cursor: zoom-in; max-width: 100%; }
+#imageView { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; margin: 0; border: none; border-radius: 0; background: rgba(8, 11, 10, .94); color: #fff; overflow: hidden; }
+#imageView[open] { display: flex; flex-direction: column; }
+.iv-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.iv-bar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; opacity: .8; }
+.iv-bar .btn { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .2); color: #fff; }
+.iv-bar .btn[hidden] { display: none; }
+#ivStage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+#ivImg { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; cursor: zoom-in; user-select: none; }
+.um-mail { font-size: 11.5px; color: var(--muted); margin: -2px 0 4px; }
+#ivVideo { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; outline: none; }
+#ivError { position: absolute; top: 45%; left: 20px; right: 20px; text-align: center; }
+#ivImg[hidden], #ivVideo[hidden], #ivError[hidden] { display: none; }
 body.dropping #composer .box { border-color: var(--accent); border-style: dashed; }
 .night-bar {
   max-width: 832px; margin: 0 auto 10px; display: flex; align-items: center; gap: 12px;

@@ -1,4 +1,4 @@
-// Sidebar: chats, groups, hiding, renaming, moving (menu or drag) and deleting.
+// Sidebar: chats, folders ("groups" in the code), hiding, renaming, moving (menu or drag) and deleting.
 
 const groups = () => state.settings.groups || [];
 
@@ -120,8 +120,8 @@ function chatMenu(c, anchor) {
     'sep',
     { note: 'Move to' },
     ...gs.map(g => ({ label: g.name, icon: ICON.folder, checked: c.groupId === g.id, onClick: () => moveChat(c.id, g.id) })),
-    { label: 'No group', icon: ICON.list, checked: !c.groupId, onClick: () => moveChat(c.id, null) },
-    { label: 'New group…', icon: ICON.folder, onClick: () => createGroup(c.id) },
+    { label: 'No folder', icon: ICON.list, checked: !c.groupId, onClick: () => moveChat(c.id, null) },
+    { label: 'New folder…', icon: ICON.folder, onClick: () => createGroup(c.id) },
     'sep',
     { label: 'Delete…', icon: ICON.err, danger: true, onClick: () => deleteChat(c) },
   ];
@@ -130,10 +130,11 @@ function chatMenu(c, anchor) {
 
 function groupMenu(g, anchor, head) {
   openPopover(anchor, menu([
+    { label: 'New chat in this folder', icon: ICON.folder, onClick: () => newChatIn(g) },
     { label: 'Rename', icon: ICON.edit, onClick: () => startRename(head, g.name, t => saveGroups(groups().map(x => (x.id === g.id ? { ...x, name: t } : x)))) },
-    { label: g.hidden ? 'Unhide group' : 'Hide group', icon: g.hidden ? ICON.eye : ICON.eyeOff, onClick: () => saveGroups(groups().map(x => (x.id === g.id ? { ...x, hidden: !x.hidden } : x))) },
+    { label: g.hidden ? 'Unhide folder' : 'Hide folder', icon: g.hidden ? ICON.eye : ICON.eyeOff, onClick: () => saveGroups(groups().map(x => (x.id === g.id ? { ...x, hidden: !x.hidden } : x))) },
     'sep',
-    { label: 'Delete group', desc: 'Its chats move back to Chats', icon: ICON.err, danger: true, onClick: () => deleteGroup(g) },
+    { label: 'Delete folder', desc: 'Its chats move back to Chats', icon: ICON.err, danger: true, onClick: () => deleteGroup(g) },
   ]));
 }
 
@@ -160,8 +161,14 @@ function startRename(row, current, onSave) {
   input.addEventListener('blur', () => finish(true));
 }
 
+function newChatIn(g) {
+  if (g.collapsed) saveGroups(groups().map(x => (x.id === g.id ? { ...x, collapsed: false } : x)));
+  newChat();
+  state.draft.groupId = g.id;   // the chat goes there once its first message is sent
+}
+
 async function createGroup(moveChatId) {
-  const g = { id: crypto.randomUUID(), name: 'New group', collapsed: false, hidden: false };
+  const g = { id: crypto.randomUUID(), name: 'New folder', collapsed: false, hidden: false };
   saveGroups([...groups(), g]);
   if (moveChatId) await moveChat(moveChatId, g.id);   // finish re-drawing the list before the name box appears
   startRename(els.list.querySelector(`.group-head[data-id="${g.id}"]`), g.name,

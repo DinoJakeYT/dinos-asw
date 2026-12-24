@@ -219,13 +219,25 @@ function toolCard(it, wasOpen, index) {
   return card;   // clicks are handled for the whole conversation at once (see below), so cards can be updated in place
 }
 
+// Pictures and videos open in the app's own viewer; anything else in whatever Windows uses for it.
+function openInApp(file) {
+  if (!/\.(png|jpe?g|gif|webp|bmp|avif|mp4|m4v|webm|mov|mkv|ogv|avi|3gp)$/i.test(file)) return api.openPath(file);
+  const full = /^([a-z]:|[\\/])/i.test(file) ? file : `${state.chat.cwd}/${file}`;
+  viewImage(fileUrl(full), full);
+}
+
 // One click handler for every card: updating a card in place then never loses its buttons.
 els.messages.addEventListener('click', e => {
   const t = e.target;
   const open = t.closest('[data-open]');
-  if (open) return void api.openPath(open.dataset.open);
-  const shot = t.closest('.shot');
-  if (shot) return void api.openPath(shot.dataset.full);
+  if (open) return void openInApp(open.dataset.open);
+  // pictures zoom in here
+  const picture = t.closest('.shot, .ufile[data-image], .bubble img');
+  if (picture) {
+    e.preventDefault();   // a picture inside a link zooms too
+    const full = picture.dataset.full || picture.dataset.file;
+    return void viewImage(full ? fileUrl(full) : picture.src, full, full ? '' : picture.alt);
+  }
   const perm = t.closest('[data-perm]');
   if (perm) return void api.respondPermission(perm.dataset.req, perm.dataset.perm);
   const team = t.closest('[data-team]');
@@ -237,7 +249,7 @@ els.messages.addEventListener('click', e => {
   const redo = t.closest('[data-redo]');
   if (redo) return void redoFrom(Number(redo.dataset.redo));
   const file = t.closest('[data-file]');
-  if (file) return void api.openPath(file.dataset.file);
+  if (file) return void openInApp(file.dataset.file);
   const head = t.closest('.card > .head');
   if (head) {
     const card = head.parentElement;
@@ -303,7 +315,7 @@ function renderItem(i, wasOpen) {
       if (it.files?.length) {
         if (!it.text) bubble.hidden = true;
         bubble.before(el(`<div class="ufiles">${it.files.map(f => `
-          <button class="ufile${f.views.length ? '' : ' plain'}" data-file="${esc(f.file)}" title="Open ${esc(f.name)}">
+          <button class="ufile${f.views.length ? '' : ' plain'}" data-file="${esc(f.file)}"${f.kind === 'image' ? ' data-image' : ''} title="${f.kind === 'image' ? 'Zoom in on' : 'Open'} ${esc(f.name)}">
             ${f.views.length ? `<img src="${esc(fileUrl(f.views[0]))}" alt="${esc(f.name)}">` : esc(f.name)}
             ${f.kind === 'video' && f.views.length ? '<span class="att-play">&#9654;</span>' : ''}
           </button>`).join('')}</div>`));
@@ -611,24 +623,34 @@ async function sendMessage() {
   };
   const music = document.body.classList.contains('page-music');
   if (scope) studioSent(scope);
+  // a big video takes a moment to copy: show a spinner, and don't let a second send start meanwhile
+  const sendIt = async args => {
+    if (!args.attachments.length) return api.send(args);
+    attaching++;
+    renderAttachments();
+    try { return await api.send(args); }
+    finally { attaching--; renderAttachments(); }
+  };
   if (state.running) {   // it shows up in the chat right away, marked as waiting for the AI's next step
-    const sent = await api.send({ chatId: state.chatId, text: shown, music, attachments: attached.list });
+    const sent = await sendIt({ chatId: state.chatId, text: shown, music, attachments: attached.list });
     if (sent.error) failed(sent.error);
     return;
   }
 
   const wasNew = !state.chatId;
-  const r = await api.send({
+  const from = state.chatId;
+  const r = await sendIt({
     chatId: state.chatId, text: shown, music, note: scope?.note, attachments: attached.list,
     model: currentModel(), team: currentTeam()?.id || null, permission: currentPermission(), cwd: state.draft.cwd,
   });
   if (r.error) return failed(r.error);
-  if (r.busy) return;
+  if (r.busy || state.chatId !== from) return;   // another chat was opened while the files were copied
   if (wasNew) {
     state.chatId = r.chatId;
     state.chat = r.chat;
     renderChat();
     setRunning(true);
+    if (state.draft.groupId) setChatFields(r.chatId, { groupId: state.draft.groupId });
   }
   els.welcome.classList.remove('show');
   refreshList();

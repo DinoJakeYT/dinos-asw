@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data:; media-src blob:; font-src file: data:">
+        content="default-src 'none'; script-src file:; style-src file: 'unsafe-inline'; img-src file: data:; media-src file: blob:; font-src file: data:">
   <title>Dinos ASW</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -27,7 +27,7 @@
       </div>
       <div class="list-head">
         <span>Chats</span>
-        <button id="newGroup" class="icon-btn" title="New group">
+        <button id="newGroup" class="icon-btn" title="New folder">
           <svg viewBox="0 0 20 20"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.5 2h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M10 9v4M8 11h4"/></svg>
         </button>
       </div>
@@ -424,7 +424,8 @@
             <p class="hint">Free and open source under the GPL-3.0 license. <a id="aboutLink" href="https://github.com/DinoJakeYT/dinos-asw">Source code, releases and issues on GitHub</a></p>
             <div class="card-set">
               <div class="title-line">Updates <span class="st" id="updateState"></span></div>
-              <p class="hint">Dinos ASW checks GitHub for a new version every few hours, downloads it in the background, and installs it when you restart Dinos ASW (or the next time you close it). Your chats, settings and projects stay as they are.</p>
+              <p class="hint" id="updateHint">Dinos ASW checks GitHub for a new version every few hours, downloads it in the background, and installs it when you restart Dinos ASW (or the next time you close it). Your chats, settings and projects stay as they are.</p>
+              <ul class="hint" id="updateChanges" hidden></ul>
               <div class="line"><button class="btn" id="updateCheck">Check now</button><button class="btn primary" id="updateInstall" hidden>Restart and update</button></div>
             </div>
           </div>
@@ -562,11 +563,25 @@
     </div>
   </dialog>
 
+  <dialog id="imageView">
+    <div class="iv-bar">
+      <span id="ivName"></span>
+      <button class="btn" id="ivOpen">Open in another app</button>
+      <button class="btn" id="ivClose">Close</button>
+    </div>
+    <div id="ivStage">
+      <img id="ivImg" alt="" draggable="false">
+      <video id="ivVideo" controls playsinline hidden></video>
+      <p id="ivError" hidden>This video's format can't be played here. Use "Open in another app".</p>
+    </div>
+  </dialog>
+
   <script src="../node_modules/marked/lib/marked.umd.js"></script>
   <script src="../node_modules/dompurify/dist/purify.min.js"></script>
   <script src="core.js"></script>
   <script src="chat.js"></script>
   <script src="attach.js"></script>
+  <script src="viewer.js"></script>
   <script src="sidebar.js"></script>
   <script src="picker.js"></script>
   <script src="usage.js"></script>

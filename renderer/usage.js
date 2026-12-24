@@ -4,6 +4,8 @@ const WINDOW_LABEL = {
   five_hour: '5-hour', seven_day: 'Week', seven_day_opus: 'Week · Opus', seven_day_sonnet: 'Week · Sonnet',
   seven_day_oauth_apps: 'Week · apps', seven_day_overage_included: 'Week + extra',
 };
+const WINDOWED = ['sub', 'chatgpt', 'agy'];   // services that report plan windows
+const emailOf = provider => state.conn.logins[provider]?.email || '';
 
 function barHtml(pct) {
   const v = Math.max(0, Math.min(100, pct ?? 0));
@@ -24,14 +26,14 @@ function liveWindows(lim) {
 
 function limitReached(provider) {
   if (state.usage.limits?.blocked?.[provider]) return true;
-  const lim = ['sub', 'chatgpt'].includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
+  const lim = WINDOWED.includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
   return liveWindows(lim).some(([, v]) => v.pct >= 100);
 }
 
 function limitResetText(provider) {
   const b = state.usage.limits?.blocked?.[provider];
   if (b?.resetsText) return b.resetsText;
-  const lim = ['sub', 'chatgpt'].includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
+  const lim = WINDOWED.includes(baseOf(provider)) ? state.usage.limits?.[provider] : null;
   const full = liveWindows(lim).find(([, v]) => v.pct >= 100);
   return full ? fmtReset(full[1].resetsAt) : '';
 }
@@ -48,7 +50,7 @@ function usageSummary(provider) {
   const rows = [];
   let note = '';
 
-  if (['sub', 'chatgpt'].includes(baseOf(provider))) {
+  if (WINDOWED.includes(baseOf(provider))) {
     const w = Object.fromEntries(liveWindows(L[provider]));
     for (const k of ['five_hour', 'seven_day']) {
       if (w[k]) rows.push(meterRow(WINDOW_LABEL[k], w[k].pct, w[k].resetsAt && !w[k].wasReset ? `Resets ${fmtReset(w[k].resetsAt)}` : ''));
@@ -80,7 +82,7 @@ function renderUsageMeter() {
   const s = usageSummary(provider);
   m.hidden = false;
   m.innerHTML = `<div class="um-head">${avatarSvg(familyOf(provider))}<span>${esc(providerName(provider))}</span>
-    <span class="note${s.blocked ? ' limit-note' : ''}">${esc(s.note)}</span></div>${s.rows.join('')}`;
+    <span class="note${s.blocked ? ' limit-note' : ''}">${esc(s.note)}</span></div>${emailOf(provider) ? `<div class="um-mail">${esc(emailOf(provider))}</div>` : ''}${s.rows.join('')}`;
 }
 
 async function loadUsage(refresh = false) {
@@ -94,7 +96,7 @@ async function loadUsage(refresh = false) {
 
 function usageCard(provider, body) {
   const meta = PROVIDER_META[provider];
-  return `<div class="u-card"><div class="u-title">${avatarSvg(meta.av)}${esc(providerName(provider))}<span class="sub">${esc(meta.sub)}</span></div>${body}</div>`;
+  return `<div class="u-card"><div class="u-title">${avatarSvg(meta.av)}${esc(providerName(provider))}<span class="sub">${esc(meta.sub)}${emailOf(provider) ? ` · ${esc(emailOf(provider))}` : ''}</span></div>${body}</div>`;
 }
 
 function renderUsageDialog() {
@@ -124,6 +126,9 @@ function renderUsageDialog() {
   }
   if (state.conn.logins.chatgpt?.signedIn || L.chatgpt) {
     cards.push(usageCard('chatgpt', blockedLine('chatgpt') + windowsHtml(L.chatgpt, 'Shows up after your first ChatGPT message.') + tokensLine('chatgpt')));
+  }
+  if (state.conn.logins.agy?.signedIn || L.agy) {
+    cards.push(usageCard('agy', blockedLine('agy') + windowsHtml(L.agy, 'Press Refresh to load your plan limits.') + tokensLine('agy')));
   }
   if (state.conn.keys.anthropic || monthRow('api').turns) {
     const m = monthRow('api');

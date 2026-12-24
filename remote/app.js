@@ -14,7 +14,7 @@ let key = '';
 try { key = localStorage.getItem(KEY_STORE) || ''; } catch {}
 
 const state = {
-  chats: [], models: [], defaultPermission: 'edits',
+  chats: [], folders: [], models: [], defaultPermission: 'edits',
   chatId: null, chat: null, newChat: false, activity: [], nodes: [],
 };
 
@@ -116,7 +116,7 @@ function setConn(on) {
 
 async function loadState() {
   const s = await api('state');
-  Object.assign(state, { chats: s.chats || [], models: s.models || [], defaultPermission: s.defaultPermission || 'edits' });
+  Object.assign(state, { folders: s.folders || [], chats: s.chats || [], models: s.models || [], defaultPermission: s.defaultPermission || 'edits' });
   renderList();
 }
 
@@ -131,15 +131,35 @@ function renderList() {
   const box = $('chatList');
   box.innerHTML = '';
   if (!state.chats.length) box.append(el('div', 'empty', 'No chats yet. Start one with New chat.'));
-  for (const c of state.chats) {
+  const rowFor = c => {
     const row = el('a', 'chat-row');
     row.href = `#/chat/${encodeURIComponent(c.id)}`;
     const text = el('div', 'grow');
     text.append(el('div', 'name', c.title), el('div', 'meta', `${modelName(c.model)} · ${ago(c.updatedAt)}`));
     row.append(text);
     if (c.running) row.append(el('span', 'dot'));
-    box.append(row);
+    return row;
+  };
+  // folders first, as on the PC; which ones are closed is remembered on the phone
+  let closed = [];
+  try { closed = JSON.parse(localStorage.getItem('hatchClosed')) || []; } catch {}
+  const filed = new Set();
+  for (const f of state.folders) {
+    const members = state.chats.filter(c => c.groupId === f.id);
+    if (!members.length) continue;
+    const d = el('details', 'folder');
+    d.open = !closed.includes(f.id);
+    d.append(el('summary', null, `${f.name} (${members.length})`));
+    for (const c of members) { filed.add(c.id); d.append(rowFor(c)); }
+    d.addEventListener('toggle', () => {
+      closed = closed.filter(id => id !== f.id).concat(d.open ? [] : [f.id]);
+      try { localStorage.setItem('hatchClosed', JSON.stringify(closed)); } catch {}
+    });
+    box.append(d);
   }
+  const loose = state.chats.filter(c => !filed.has(c.id));
+  if (filed.size && loose.length) box.append(el('div', 'section', 'Chats'));
+  for (const c of loose) box.append(rowFor(c));
 }
 
 let listTimer = 0;
@@ -255,7 +275,8 @@ function renderItem(it, i) {
   if (it.type === 'user') {
     const row = el('div', 'row user');
     const col = el('div', 'ucol');
-    col.append(el('div', `bubble${it.queued ? ' queued' : ''}`, it.text));
+    (it.files || []).forEach((f, n) => col.append(media(mediaUrl(index, n), f.name, f.kind === 'video')));
+    if (it.text) col.append(el('div', `bubble${it.queued ? ' queued' : ''}`, it.text));
     const meta = el('div', 'umeta');
     if (it.queued === 'waiting') meta.append(el('span', 'q', 'Waiting for the AI\'s next step…'));
     if (it.queued === 'seen') meta.append(el('span', 'q', 'Seen by the AI while it worked'));
@@ -301,11 +322,15 @@ function renderItem(it, i) {
     const img = el('img', 'shot');
     img.src = `api/image?path=${encodeURIComponent(it.input.image)}&key=${encodeURIComponent(key)}`;
     img.alt = 'Screenshot';
+    img.addEventListener('click', () => openViewer(img.src, 'Screenshot'));
     card.append(img);
     card.open = true;
   }
   if (body) card.append(el('pre', null, body));
   row.append(card);
+  // a picture or video the AI made or looked at, under its card
+  const file = it.input?.file_path;
+  if (it.status === 'done' && (IMAGE.test(file) || VIDEO.test(file))) row.append(media(mediaUrl(index, null), fileName(file), VIDEO.test(file)));
 
   // decisions waiting for the user
   if (it.perm?.status === 'pending') {
@@ -329,6 +354,42 @@ function renderItem(it, i) {
   }
   return row;
 }
+
+// ---------- photos and videos ----------
+
+const VIDEO = /\.(mp4|m4v|webm|mov|mkv|ogv|3gp)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+
+const mediaUrl = (index, n) => `api/media?chat=${encodeURIComponent(state.chatId)}&item=${index}${n === null ? '' : `&n=${n}`}&key=${encodeURIComponent(key)}`;
+
+// a video plays where it is; a picture opens full screen when tapped
+function media(url, name, isVideo) {
+  if (isVideo) {
+    const v = el('video', 'media');
+    v.controls = true;
+    v.playsInline = true;
+    v.preload = 'metadata';
+    v.src = `${url}#t=0.1`;   // shows the first frame before playing
+    v.addEventListener('error', () => v.replaceWith(el('div', 'note', `${name} can't be played on this phone.`)));
+    return v;
+  }
+  const img = el('img', 'media');
+  img.alt = name;
+  img.src = url;
+  img.addEventListener('click', () => openViewer(url, name));
+  img.addEventListener('error', () => img.replaceWith(el('div', 'note', `${name} isn't on the PC any more.`)));
+  return img;
+}
+
+function openViewer(url, name) {
+  $('viewerImg').src = url;
+  $('viewerImg').alt = name;
+  $('viewer').classList.remove('zoomed');
+  $('viewer').hidden = false;
+}
+$('viewerImg').addEventListener('click', () => $('viewer').classList.toggle('zoomed'));
+$('viewerClose').addEventListener('click', () => { $('viewer').hidden = true; });
+window.addEventListener('hashchange', () => { $('viewer').hidden = true; });
 
 const nearBottom = () => { const b = $('messages'); return b.scrollHeight - b.scrollTop - b.clientHeight < 140; };
 

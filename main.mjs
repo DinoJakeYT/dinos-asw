@@ -468,6 +468,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     reportUsage: t => {
       usage.recordTurn(provider, t);
       send('usage:changed');
+      if (provider === 'agy') usage.refreshAgyLimits().then(() => send('usage:changed'));
       const used = (t.input || 0) + (t.output || 0);
       if (session?.node) session.node.tokens += used;
       else chat.leadTokens = (chat.leadTokens || 0) + used;
@@ -772,7 +773,7 @@ ipcMain.handle('chat:get', (_e, id) => {
 ipcMain.handle('chat:send', (_e, args) => sendToChat(args));
 
 // A message from the window or a phone: starts a turn (and a new chat when there's no chatId).
-function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note, attachments }) {
+async function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note, attachments }) {
   let chat = chatId && loadChat(chatId);
   let files = [];
   if (!chat) {
@@ -780,7 +781,7 @@ function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = fa
     const title = makeTitle(text || attachments?.[0]?.name || '');
     const folder = cwd || makeProjectDir(title, id);
     try {
-      files = attach.save(folder, attachments);
+      files = await attach.save(folder, attachments);
     } catch (err) {
       if (!cwd) fs.rmSync(folder, { recursive: true, force: true });
       return { error: err.message };
@@ -795,7 +796,7 @@ function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = fa
     saveChat(chat);
   } else {
     try {
-      files = attach.save(chat.cwd, attachments);
+      files = await attach.save(chat.cwd, attachments);
     } catch (err) {
       return { error: err.message };
     }
@@ -1300,7 +1301,7 @@ function pluginTools(chat, ctx) {
   }));
 }
 
-function sendFromPlugin({ text, chatId } = {}) {
+async function sendFromPlugin({ text, chatId } = {}) {
   const message = String(text || '').trim();
   if (!message) throw new Error('A message needs some text.');
   const chat = chatId && loadChat(chatId);
@@ -1308,7 +1309,7 @@ function sendFromPlugin({ text, chatId } = {}) {
   // while an AI works, a message would join its turn with the chat's own permissions: wait instead
   if (chat && runs.has(chat.id)) throw new Error('That chat is busy. Try again when it has finished.');
   if (chat) chat.pluginText = message;
-  const r = sendToChat({ chatId: chat?.id || null, text: message, permission: chat ? undefined : 'readonly' });
+  const r = await sendToChat({ chatId: chat?.id || null, text: message, permission: chat ? undefined : 'readonly' });
   return { chatId: r.chatId };
 }
 
@@ -1458,7 +1459,7 @@ function forPhone(item) {
   const cut = (s, n) => (typeof s === 'string' && s.length > n ? `${s.slice(0, n)}\n… (more on the PC)` : s);
   const tail = (s, n) => (typeof s === 'string' && s.length > n ? `…\n${s.slice(-n)}` : s);
   const out = { ...item, result: cut(item.result, 3000), text: cut(item.text, 20000) };
-  if (item.files) out.text = [out.text, attach.names(item.files)].filter(Boolean).join('\n');   // the phone lists their names
+  if (item.files) out.files = item.files.map(f => ({ name: f.name, kind: f.kind }));   // fetched by number, no PC paths
   if (item.input) out.input = { ...item.input, content: tail(item.input.content, 3000), old_string: cut(item.input.old_string, 1500), new_string: cut(item.input.new_string, 1500), body: cut(item.input.body, 6000) };
   return out;
 }
@@ -1466,10 +1467,23 @@ function forPhone(item) {
 const phoneApi = {
   state: async () => ({
     version: app.getVersion(),
-    chats: listChats().filter(c => !c.hidden).slice(0, 80),
+    // hidden folders and what's in them stay off the phone too
+    folders: (settings.groups || []).filter(g => !g.hidden).map(g => ({ id: g.id, name: g.name })),
+    chats: listChats().filter(c => !c.hidden && !(settings.groups || []).some(g => g.hidden && g.id === c.groupId)).slice(0, 80),
     models: await phoneModels(),
     defaultPermission: settings.defaultPermission,
   }),
+  // an attached file (n), or the picture or video a tool step worked on; only from the chat's own folder
+  media: (id, index, n) => {
+    const chat = loadChat(id);
+    const it = chat?.items[index];
+    const named = n === null ? it?.type === 'tool' && it.input?.file_path : it?.files?.[n]?.file;
+    if (!named) return null;
+    try {
+      const file = fs.realpathSync(path.resolve(chat.cwd, named));
+      return file.startsWith(fs.realpathSync(chat.cwd) + path.sep) ? file : null;
+    } catch { return null; }
+  },
   chat: id => {
     const chat = loadChat(id);
     if (!chat) return { error: 'That chat is gone.' };
@@ -1480,14 +1494,14 @@ const phoneApi = {
     };
   },
   actions: {
-    send: b => {
+    send: async b => {
       const text = String(b.text || '').trim();
       if (!text) return { error: 'Type a message first.' };
       // a phone can never give an AI full access: not for a new chat, and not by writing to a full one
       const wanted = PERMISSIONS.includes(b.permission) ? b.permission : settings.defaultPermission;
       const busy = b.chatId && runs.get(b.chatId);
       if (busy && !busy.noFull && loadChat(b.chatId)?.permission === 'full') return { error: 'This chat is working with full access, which a phone can\'t add to. Wait until it finishes.' };
-      const r = sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission: b.permission || !b.chatId ? limit(wanted, true) : undefined, fromPhone: true });
+      const r = await sendToChat({ chatId: b.chatId || null, text, model: b.model || undefined, team: b.chatId ? undefined : b.team || null, permission: b.permission || !b.chatId ? limit(wanted, true) : undefined, fromPhone: true });
       return { chatId: r.chatId, queued: !!r.queued };
     },
     stop: b => { runs.get(b.chatId)?.abort.abort(); },
@@ -1515,6 +1529,7 @@ app.whenReady().then(() => {
   createWindow();
   updater.start(status => send('update:status', status));
   remote.init(phoneApi, () => send('remote:changed'));
+  usage.refreshAgyLimits().then(() => send('usage:changed'));
   plugins.init({
     sendMessage: sendFromPlugin,
     changed: () => send('plugins:changed'),
