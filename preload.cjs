@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
 const on = ch => cb => ipcRenderer.on(ch, (_e, payload) => cb(payload));
@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('hatch', {
   listChats: () => invoke('chats:list'),
   getChat: id => invoke('chat:get', id),
   send: args => invoke('chat:send', args),
+  filePath: file => webUtils.getPathForFile(file),   // '' for pasted pictures
   stop: id => invoke('chat:stop', id),
   setChat: (id, patch) => invoke('chat:set', id, patch),
   deleteChat: (id, opts) => invoke('chat:delete', id, opts),
@@ -27,6 +28,10 @@ contextBridge.exposeInMainWorld('hatch', {
   installAgy: () => invoke('agy:install'),
   music: (id, live, openId) => invoke('music:get', id, live, openId),
   saveWav: (id, name, bytes) => invoke('music:export', id, name, bytes),
+  singerStatus: () => invoke('singer:status'),
+  getSinger: () => invoke('singer:install'),
+  singerTerms: () => invoke('singer:terms'),
+  sing: (id, name) => invoke('singer:sing', id, name),
   stopAgent: (chatId, id) => invoke('agents:stop', chatId, id),
   addAccount: (base, name) => invoke('accounts:add', base, name),
   removeAccount: id => invoke('accounts:remove', id),

@@ -297,6 +297,22 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #composer .box:focus-within { border-color: var(--muted); }
 .night-btn { width: 36px; height: 36px; border-radius: 50%; border: none; flex: none; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; margin-left: -8px; }
 .night-btn:hover { background: var(--hover); color: #a8b4ff; }
+.attach-btn { width: 36px; height: 36px; border-radius: 50%; border: none; flex: none; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; margin-left: -8px; }
+.attach-btn:hover { background: var(--hover); color: var(--accent-soft); }
+.attach-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.attach-btn ~ .night-btn { margin-left: -6px; }
+.attach-list { max-width: 832px; margin: 0 auto 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+.attach-list[hidden] { display: none; }
+.att { position: relative; width: 72px; height: 72px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
+.att img { width: 100%; height: 100%; object-fit: cover; }
+.att button { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%; border: none; background: rgba(0, 0, 0, .65); color: #fff; cursor: pointer; font-size: 11px; line-height: 1; padding: 0; }
+.att-play { position: absolute; left: 6px; bottom: 4px; color: #fff; font-size: 12px; text-shadow: 0 0 4px #000; pointer-events: none; }
+.att-none { color: var(--muted); font-size: 22px; }
+.ufiles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 4px; }
+.ufile { position: relative; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--surface); cursor: pointer; }
+.ufile img { display: block; max-width: 220px; max-height: 160px; min-width: 60px; }
+.ufile.plain { padding: 10px 14px; font-size: 13px; }
+body.dropping #composer .box { border-color: var(--accent); border-style: dashed; }
 .night-bar {
   max-width: 832px; margin: 0 auto 10px; display: flex; align-items: center; gap: 12px;
   padding: 10px 12px 10px 16px; border-radius: 16px; font-size: 14px;
@@ -576,6 +592,7 @@ body.page-music #studio > * { flex-shrink: 0; }
 .howto table { border-collapse: collapse; font-size: 13px; }
 .howto td { padding: 5px 10px 5px 0; vertical-align: top; border-top: 1px solid var(--border); }
 .st-head #studioNew { margin-left: auto; }
+.st-sel[hidden] { display: none; }
 .st-sel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .st-sel span { flex: 1; min-width: 180px; }
 #studioRoll { touch-action: none; }

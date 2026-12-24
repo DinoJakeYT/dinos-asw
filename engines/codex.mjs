@@ -39,7 +39,10 @@ export async function run(ctx) {
 
   const replies = new Map();   // codex item id -> our item index
   try {
-    const { events } = await thread.runStreamed(ctx.text, { signal: ctx.signal });
+    const input = ctx.images?.length
+      ? [{ type: 'text', text: ctx.text }, ...ctx.images.map(path => ({ type: 'local_image', path }))]
+      : ctx.text;
+    const { events } = await thread.runStreamed(input, { signal: ctx.signal });
     ctx.activity?.('Thinking');
     for await (const e of events) {
       if (e.type === 'thread.started') ctx.setSession(e.thread_id);

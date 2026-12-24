@@ -22,7 +22,9 @@ import * as overnight from './lib/overnight.mjs';
 import * as teams from './lib/teams.mjs';
 import * as plugins from './lib/plugins.mjs';
 import * as agents from './lib/agents.mjs';
+import * as attach from './lib/attach.mjs';
 import { parseSong, songFiles, SONG_GUIDE } from './lib/song.mjs';
+import { installSinger, setSingerDir, sing, singerStatus, TERMS_URL } from './lib/singer.mjs';
 import * as checkpoints from './lib/checkpoints.mjs';
 import * as localModels from './lib/models.mjs';
 import * as updater from './lib/updater.mjs';
@@ -191,7 +193,8 @@ function carryOver(chat) {
   for (let i = chat.items.length - 1; i >= 0 && total < 6000; i--) {
     const it = chat.items[i];
     if (it.type !== 'user' && it.type !== 'assistant') continue;
-    const t = it.text.length > 700 ? it.text.slice(0, 700) + '…' : it.text;
+    const said = it.text.length > 700 ? it.text.slice(0, 700) + '…' : it.text;
+    const t = [said, attach.names(it.files)].filter(Boolean).join(' ');
     lines.unshift(`${it.type === 'user' ? 'User' : 'Assistant'}: ${t}`);
     total += t.length;
   }
@@ -291,7 +294,7 @@ function noteTask(chat, m, { itemIndex, owner, stop }) {
 // session: a turn something else runs ({ abort, overnight?, helper? }): an overnight session or a
 // team helper doing a task for the lead. No user bubble, the caller owns the running state, and
 // errors are thrown back to it. userIdx: the user's message this turn answers, when it's already shown.
-async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
+async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } = {}) {
   // a message a plugin sent runs read-only, whatever the chat allows
   const fromPlugin = !session && chat.pluginText === text;
   if (!session) delete chat.pluginText;
@@ -335,7 +338,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
   };
 
   if (!session) {
-    if (userIdx < 0) userIdx = addItem({ type: 'user', text, model: chat.model });
+    if (userIdx < 0) userIdx = addItem({ type: 'user', text, model: chat.model, ...(files.length ? { files } : {}) });
     saveChat(chat);
   }
 
@@ -361,6 +364,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     const cp = await checkpoints.save(chat.id, chat.cwd, `Before: ${text}`).catch(() => null);
     if (cp) updateItem(userIdx, { checkpoint: cp });
   }
+  const attached = attach.note(chat.cwd, files);
   // something the AI should know first, like the user having undone its last changes
   const aside = !session && chat.pendingNote ? `(${chat.pendingNote})\n\n` : '';
   if (aside) chat.pendingNote = null;
@@ -379,7 +383,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
     fromPlugin,
     // helpers work under the lead's run, so the phone's limit covers them too
     permission: fromPlugin ? 'readonly' : limit(PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission, runs.get(chat.id)?.noFull),
-    text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}` : `${aside}${text}`,
+    text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}${attached}` : `${aside}${text}${attached}`,
+    images: attach.pictures(files),   // for engines that can be handed pictures directly
     instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
       + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : '')
       + (provider === 'local' && engineName === 'local' ? '' : musicNote(chat, text)),
@@ -505,6 +510,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
       activityNow('Checking the helpers\' work');
       result = await engine.run({
         ...ctx,
+        images: [],
         text: `Your helpers finished. Their reports:\n\n${reports}\n\nCheck their work (look at the files, build and run it), fix or hand out what's still wrong, then tell the user where things stand.`,
         sessionId: chat.sessions[key] || null,
       });
@@ -542,8 +548,9 @@ async function runTurn(chat, text, session = null, { userIdx = -1 } = {}) {
         const queued = chat.inbox.splice(0);
         for (const m of queued) patchItem(chat, m.idx, { queued: null });
         const later = queued.map(m => m.text).join('\n\n');
+        const laterFiles = queued.flatMap(m => m.files || []);
         if (queued.some(m => m.fromPhone)) chat.phoneText = later;
-        setTimeout(() => runTurn(chat, later, null, { userIdx: queued[0].idx }), 0);
+        setTimeout(() => runTurn(chat, later, null, { userIdx: queued[0].idx, files: laterFiles }), 0);
       }
     }
     saveChat(chat);
@@ -765,25 +772,39 @@ ipcMain.handle('chat:get', (_e, id) => {
 ipcMain.handle('chat:send', (_e, args) => sendToChat(args));
 
 // A message from the window or a phone: starts a turn (and a new chat when there's no chatId).
-function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note }) {
+function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note, attachments }) {
   let chat = chatId && loadChat(chatId);
+  let files = [];
   if (!chat) {
     const id = crypto.randomUUID();
-    const title = makeTitle(text);
+    const title = makeTitle(text || attachments?.[0]?.name || '');
+    const folder = cwd || makeProjectDir(title, id);
+    try {
+      files = attach.save(folder, attachments);
+    } catch (err) {
+      if (!cwd) fs.rmSync(folder, { recursive: true, force: true });
+      return { error: err.message };
+    }
     chat = {
       id, title, createdAt: Date.now(), updatedAt: Date.now(),
-      cwd: cwd || makeProjectDir(title, id),
+      cwd: folder,
       model: model || 'sub:', team: team || null, permission: permission || settings.defaultPermission,
       sessions: {}, groupId: null, hidden: false, items: [],
     };
     chats.set(id, chat);
     saveChat(chat);
+  } else {
+    try {
+      files = attach.save(chat.cwd, attachments);
+    } catch (err) {
+      return { error: err.message };
+    }
   }
   if (music) chat.music = true;   // started or continued in the Music tab: it gets the song format
   // the AI is working: the message waits for its next step
   if (runs.has(chat.id)) {
-    const idx = pushItem(chat, { type: 'user', text, model: chat.model, queued: 'waiting' });
-    (chat.inbox ||= []).push({ text, idx, fromPhone });
+    const idx = pushItem(chat, { type: 'user', text, model: chat.model, queued: 'waiting', ...(files.length ? { files } : {}) });
+    (chat.inbox ||= []).push({ text: `${text}${attach.note(chat.cwd, files)}`, idx, fromPhone, files });
     return { chatId: chat.id, queued: true };
   }
   if (model) chat.model = model;
@@ -791,7 +812,7 @@ function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = fa
   if (permission) chat.permission = permission;
   if (fromPhone) chat.phoneText = text;
   if (note) noteForAI(chat, String(note).slice(0, 3000));   // details the chat doesn't need to show
-  runTurn(chat, text);
+  runTurn(chat, text, null, { files });
   return { chatId: chat.id, chat: { ...chat, running: true } };
 }
 
@@ -917,6 +938,22 @@ ipcMain.handle('music:export', (_e, id, name, bytes) => {
     return { error: err.message };
   }
   return { name: out };
+});
+
+// ---------- IPC: the singer (vocals are optional; songs without lyrics never need it) ----------
+
+// userData is only final once the app has started, so it's read at the time of use
+const singerDir = () => setSingerDir(path.join(app.getPath('userData'), 'singer'));
+ipcMain.handle('singer:status', () => (singerDir(), singerStatus()));
+ipcMain.handle('singer:install', () => (singerDir(), installSinger()));
+ipcMain.handle('singer:terms', () => shell.openExternal(TERMS_URL));
+ipcMain.handle('singer:sing', (_e, id, name) => {
+  singerDir();
+  const chat = loadChat(id);
+  if (!chat || !songFiles(chat.cwd).some(f => f.name === name)) return { error: 'That song isn\'t saved in the project folder yet.' };
+  let text = '';
+  try { text = fs.readFileSync(path.join(chat.cwd, name), 'utf8'); } catch {}
+  return sing(parseSong(text));
 });
 
 // ---------- IPC: playing what was built ----------
@@ -1421,6 +1458,7 @@ function forPhone(item) {
   const cut = (s, n) => (typeof s === 'string' && s.length > n ? `${s.slice(0, n)}\n… (more on the PC)` : s);
   const tail = (s, n) => (typeof s === 'string' && s.length > n ? `…\n${s.slice(-n)}` : s);
   const out = { ...item, result: cut(item.result, 3000), text: cut(item.text, 20000) };
+  if (item.files) out.text = [out.text, attach.names(item.files)].filter(Boolean).join('\n');   // the phone lists their names
   if (item.input) out.input = { ...item.input, content: tail(item.input.content, 3000), old_string: cut(item.input.old_string, 1500), new_string: cut(item.input.new_string, 1500), body: cut(item.input.body, 6000) };
   return out;
 }

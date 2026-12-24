@@ -3,125 +3,11 @@
 
 const studio = {
   open: false, library: false, sel: null, selTracks: new Set(), check: null, composing: false, needsChat: false, polled: 0, data: null, file: null, key: '', timer: 0, seen: new Set(), autoOpened: new Set(),
-  audio: null, playing: false, loop: true, startBeat: 0, startTime: 0, nextBeat: 0, pump: 0, raf: 0,
+  singer: null, vocals: new Map(), singing: new Map(), sungLap: -1, asked: 0, audio: null, playing: false, loop: true, startBeat: 0, startTime: 0, nextBeat: 0, pump: 0, raf: 0,
 };
 
 const TRACK_COLORS = ['#14b8a6', '#f59e0b', '#8b5cf6', '#ef4444', '#3b82f6', '#22c55e', '#ec4899', '#a3a3a3'];
 const trackColor = (song, name) => TRACK_COLORS[Math.max(0, song.tracks.findIndex(t => t.name === name)) % TRACK_COLORS.length];
-
-// ---------- synthesizer ----------
-
-// type, attack, decay, sustain, release, filter (Hz), a second oscillator (ratio, level)
-const PRESETS = {
-  piano: ['triangle', 0.005, 0.6, 0.25, 0.3, 4200, [2, 0.25]],
-  epiano: ['sine', 0.008, 0.8, 0.3, 0.4, 3000, [2, 0.35]],
-  bass: ['sawtooth', 0.008, 0.25, 0.6, 0.1, 620],
-  sub: ['sine', 0.01, 0.2, 0.9, 0.12, 900],
-  lead: ['sawtooth', 0.01, 0.2, 0.6, 0.15, 2800, [1.005, 0.6]],
-  square: ['square', 0.008, 0.15, 0.55, 0.12, 2400],
-  saw: ['sawtooth', 0.01, 0.2, 0.6, 0.15, 3600],
-  pad: ['sawtooth', 0.25, 0.6, 0.7, 0.7, 1400, [1.008, 0.8]],
-  strings: ['sawtooth', 0.18, 0.4, 0.8, 0.45, 2400, [2.003, 0.4]],
-  pluck: ['triangle', 0.003, 0.25, 0.05, 0.15, 3200, [3, 0.15]],
-  bell: ['sine', 0.003, 1.2, 0.05, 0.9, 7000, [2.76, 0.4]],
-  organ: ['sine', 0.02, 0.05, 1, 0.1, 5000, [2, 0.6]],
-  flute: ['sine', 0.08, 0.2, 0.85, 0.2, 3500, [2, 0.12]],
-  chip: ['square', 0.001, 0.05, 0.7, 0.03, 8000],
-};
-
-const noiseBuffers = new WeakMap();
-function noise(ac) {
-  let buf = noiseBuffers.get(ac);
-  if (buf) return buf;
-  buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-  const data = buf.getChannelData(0);
-  let seed = 1;   // the same noise every time, so an export sounds like the playback
-  for (let i = 0; i < data.length; i++) { seed = (seed * 16807) % 2147483647; data[i] = seed / 1073741823 - 1; }
-  noiseBuffers.set(ac, buf);
-  return buf;
-}
-
-function envelope(ac, out, at, peak, attack, decay, sustain, hold, release) {
-  const g = ac.createGain();
-  g.gain.setValueAtTime(0, at);
-  g.gain.linearRampToValueAtTime(peak, at + attack);
-  g.gain.setTargetAtTime(peak * sustain, at + attack, decay / 3);
-  g.gain.setTargetAtTime(0, at + Math.max(hold, attack), release / 4);
-  g.connect(out);
-  return g;
-}
-
-function playDrum(ac, out, drum, at, vol) {
-  const tone = (from, to, len, level, type = 'sine') => {
-    const o = ac.createOscillator();
-    const g = ac.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(from, at);
-    o.frequency.exponentialRampToValueAtTime(to, at + len);
-    g.gain.setValueAtTime(level * vol, at);
-    g.gain.exponentialRampToValueAtTime(0.001, at + len);
-    o.connect(g).connect(out);
-    o.start(at);
-    o.stop(at + len + 0.02);
-  };
-  const hiss = (type, freq, len, level) => {
-    const s = ac.createBufferSource();
-    const f = ac.createBiquadFilter();
-    const g = ac.createGain();
-    s.buffer = noise(ac);
-    f.type = type;
-    f.frequency.value = freq;
-    g.gain.setValueAtTime(level * vol, at);
-    g.gain.exponentialRampToValueAtTime(0.001, at + len);
-    s.connect(f).connect(g).connect(out);
-    s.start(at);
-    s.stop(at + len + 0.02);
-  };
-  if (drum === 'kick') tone(150, 42, 0.28, 1);
-  else if (drum === 'snare') { tone(220, 130, 0.12, 0.45, 'triangle'); hiss('highpass', 1200, 0.18, 0.55); }
-  else if (drum === 'clap') for (const d of [0, 0.012, 0.026]) { const t = at; at = t + d; hiss('bandpass', 1500, 0.12, 0.5); at = t; }
-  else if (drum === 'hat') hiss('highpass', 7500, 0.05, 0.3);
-  else if (drum === 'openhat') hiss('highpass', 7000, 0.3, 0.28);
-  else if (drum === 'tom') tone(190, 90, 0.3, 0.7);
-  else if (drum === 'ride') { hiss('highpass', 5500, 0.5, 0.16); tone(900, 880, 0.4, 0.06, 'square'); }
-  else if (drum === 'crash') hiss('highpass', 3500, 1.3, 0.32);
-}
-
-function playNote(ac, out, track, note, at, seconds) {
-  const vol = (track.volume / 100) * note.vel;
-  if (vol <= 0) return;
-  if (track.drum) return playDrum(ac, out, track.drum, at, vol);
-  const [type, attack, decay, sustain, release, cutoff, second] = PRESETS[track.instrument] || PRESETS.piano;
-  const filter = ac.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = cutoff;
-  const hold = Math.max(0.03, seconds * 0.95);
-  const g = envelope(ac, out, at, vol * 0.22, attack, decay, sustain, hold, release);
-  filter.connect(g);
-  const freq = 440 * 2 ** ((note.midi - 69) / 12);
-  for (const [ratio, level] of [[1, 1], ...(second ? [second] : [])]) {
-    const o = ac.createOscillator();
-    const l = ac.createGain();
-    o.type = type;
-    o.frequency.value = freq * ratio;
-    l.gain.value = level;
-    o.connect(l).connect(filter);
-    o.start(at);
-    o.stop(at + hold + release + 0.05);
-  }
-}
-
-// everything goes through a limiter, so a busy song doesn't crackle
-function master(ac) {
-  const comp = ac.createDynamicsCompressor();
-  comp.threshold.value = -10;
-  comp.ratio.value = 12;
-  comp.connect(ac.destination);
-  const gain = ac.createGain();
-  gain.gain.value = 0.5;   // headroom, so an export doesn't clip
-  gain.connect(comp);
-  return gain;
-}
 
 // ---------- playback ----------
 
@@ -138,6 +24,63 @@ function currentBeat() {
   return studio.loop && song.beats ? beat % song.beats : Math.min(beat, song.beats);
 }
 
+// ---------- the voice ----------
+
+const hasVoice = song => !!song?.notes.some(n => n.lyric !== undefined);
+// the sung audio only depends on the words, their notes and the tempo
+const voiceKey = song => `${song.tempo}|${song.notes.filter(n => n.lyric !== undefined).map(n => `${n.t} ${n.d} ${n.midi} ${n.lyric}`).join(',')}`;
+
+// The sung audio for the song on screen: ready, or made now (it takes about as long as the song).
+function getVocal(entry) {
+  const song = entry?.song;
+  if (!hasVoice(song) || !studio.singer?.installed || entry.writing) return Promise.resolve(null);
+  const key = voiceKey(song);
+  if (studio.vocals.has(key)) return Promise.resolve(studio.vocals.get(key));
+  if (!studio.singing.has(key)) {
+    $('studioStatus').textContent = 'Singing the voice part… this can take a minute.';
+    studio.singing.set(key, api.sing(entry.chat || state.chatId, entry.name).then(r => {
+      // a failure is kept too, so playing doesn't ask again many times a second; Play retries
+      studio.vocals.set(key, r.error ? { failed: true } : r);
+      if (studio.vocals.size > 6) studio.vocals.delete(studio.vocals.keys().next().value);
+      $('studioStatus').textContent = r.error || '';
+      return studio.vocals.get(key);
+    }).finally(() => studio.singing.delete(key)));
+  }
+  return studio.singing.get(key);
+}
+
+// Puts the voice on a context, through the voice track's volume, pan, reverb and echo.
+function playVocal(ac, out, song, buffer, offset, at, from, to) {
+  const track = song.tracks.find(t => t.sung);
+  const source = ac.createBufferSource();
+  const level = ac.createGain();
+  source.buffer = buffer;
+  level.gain.value = (track.volume / 80) * 1.6;   // the voice has to sit on top of the band
+  source.connect(level).connect(busFor(ac, out, song, track, { reverb: 18 }));
+  // consonants come a moment before the beat they belong to
+  const early = Math.max(0, Math.min(0.25, at - ac.currentTime, offset + from));
+  source.start(at - early, offset + from - early, to - from + early + 0.3);
+}
+
+function renderVoice() {
+  const song = studioSong();
+  const singer = studio.singer;
+  const shown = hasVoice(song) && !!singer;
+  $('studioVoice').hidden = !shown;
+  if (!shown) return;
+  const busy = singer.installing;
+  $('studioVoiceText').textContent = busy ? `${busy.step} the singer… ${busy.step === 'Downloading' ? `${Math.floor(busy.done / busy.total * 100)}%` : ''}`
+    : singer.installed ? `${singer.credit} v${singer.version}. Credit it if you publish this song.`
+      : singer.supported ? `This song has singing. To hear it, get the singer CHiAKi (${singer.size} MB, runs on this PC).`
+        : 'This song has singing, which needs 64-bit Windows or Linux.';
+  $('studioGetSinger').hidden = !!busy || singer.installed || !singer.supported;
+}
+
+async function checkSinger() {
+  studio.singer = await api.singerStatus();
+  renderVoice();
+}
+
 // Schedules a little ahead, so a song the AI changes while it plays is heard from the next beat on.
 function pumpAudio() {
   const song = studioSong();
@@ -146,6 +89,19 @@ function pumpAudio() {
   const ahead = studio.startBeat + (studio.audio.currentTime + 0.35 - studio.startTime) / spb;
   const byName = Object.fromEntries(song.tracks.map(t => [t.name, t]));
   const end = studio.loop ? ahead : Math.min(ahead, song.beats);
+  if (hasVoice(song)) {
+    const lap = Math.max(0, Math.floor((end - 1e-9) / song.beats));
+    const vocal = studio.vocals.get(voiceKey(song));
+    if (lap > studio.sungLap && vocal?.buffer) {
+      studio.sungLap = lap;
+      // if the voice arrived in the middle of a lap, it joins where the music is now
+      const now = studio.startBeat + Math.max(0, studio.audio.currentTime + 0.05 - studio.startTime) / spb;
+      const begin = Math.max(now, lap * song.beats);
+      const from = (begin - lap * song.beats) * spb;
+      const at = studio.startTime + (begin - studio.startBeat) * spb;
+      playVocal(studio.audio, studio.out, song, vocal.buffer, vocal.offset, at, from, song.beats * spb);
+    } else if (!vocal || (!vocal.buffer && !vocal.failed)) getVocal(studioEntry()).then(v => decodeVocal(studio.audio, v));
+  }
   while (studio.nextBeat < end) {
     const lap = Math.floor(studio.nextBeat / song.beats);
     const from = studio.nextBeat - lap * song.beats;
@@ -153,7 +109,9 @@ function pumpAudio() {
     for (const n of song.notes) {
       if (n.t < from - 1e-9 || n.t >= to - 1e-9) continue;
       const at = studio.startTime + (lap * song.beats + n.t - studio.startBeat) * spb;
-      playNote(studio.audio, studio.out, byName[n.track], n, Math.max(at, studio.audio.currentTime), n.d * spb);
+      const track = byName[n.track];
+      if (n.lyric !== undefined && studio.vocals.get(voiceKey(song))?.buffer) continue;   // sung, not played
+      playNote(studio.audio, studio.out, song, track.sung ? { ...track, instrument: 'choir' } : track, n, Math.max(at, studio.audio.currentTime), n.d * spb);
     }
     if (to - from < 1e-9) break;
     studio.nextBeat += to - from;
@@ -165,15 +123,29 @@ function pumpAudio() {
   }
 }
 
-function playSong(from = studio.startBeat) {
-  const song = studioSong();
+async function decodeVocal(ac, vocal) {
+  if (vocal?.bytes && !vocal.buffer && ac.state !== 'closed') vocal.buffer = await ac.decodeAudioData(vocal.bytes.slice().buffer).catch(() => null);
+}
+
+async function playSong(from = studio.startBeat) {
+  let song = studioSong();
   if (!song?.beats) return;
   stopSong();
+  let vocal = null;
+  if (hasVoice(song) && studio.singer?.installed) {
+    const asked = studio.asked;
+    if (studio.vocals.get(voiceKey(song))?.failed) studio.vocals.delete(voiceKey(song));
+    vocal = await getVocal(studioEntry());
+    song = studioSong();
+    if (studio.asked !== asked || !song?.beats || !studio.open || studio.playing) return;   // stopped or moved on
+  }
+  studio.sungLap = -1;
   studio.audio = new AudioContext();
+  await decodeVocal(studio.audio, vocal);
   studio.out = master(studio.audio);
   studio.playing = true;
   studio.startBeat = studio.nextBeat = from >= song.beats ? 0 : from;
-  studio.startTime = studio.audio.currentTime + 0.08;
+  studio.startTime = studio.audio.currentTime + 0.3;
   pumpAudio();
   studio.pump = setInterval(pumpAudio, 80);
   const frame = () => {
@@ -186,6 +158,7 @@ function playSong(from = studio.startBeat) {
 }
 
 function stopSong() {
+  studio.asked++;   // Stop also cancels a Play that is still waiting for the voice
   if (!studio.playing) return;
   studio.startBeat = currentBeat();
   studio.playing = false;
@@ -200,10 +173,17 @@ function stopSong() {
 async function renderWav(song) {
   const spb = beatSeconds(song);
   const rate = 44100;
-  const ac = new OfflineAudioContext(2, Math.ceil((song.beats * spb + 2) * rate), rate);
+  const ac = new OfflineAudioContext(2, Math.ceil((song.beats * spb + 4) * rate), rate);
   const out = master(ac);
   const byName = Object.fromEntries(song.tracks.map(t => [t.name, t]));
-  for (const n of song.notes) playNote(ac, out, byName[n.track], n, n.t * spb, n.d * spb);
+  const vocal = await getVocal(studioEntry());
+  const buffer = vocal?.bytes && await ac.decodeAudioData(vocal.bytes.slice().buffer);
+  if (buffer) playVocal(ac, out, song, buffer, vocal.offset, 0, 0, song.beats * spb);
+  for (const n of song.notes) {
+    const track = byName[n.track];
+    if (buffer && n.lyric !== undefined) continue;
+    playNote(ac, out, song, track.sung ? { ...track, instrument: 'choir' } : track, n, n.t * spb, n.d * spb);
+  }
   const audio = await ac.startRendering();
   const frames = audio.length;
   const bytes = new DataView(new ArrayBuffer(44 + frames * 4));
@@ -216,7 +196,7 @@ async function renderWav(song) {
   for (let i = 0; i < frames; i++) {
     for (let c = 0; c < 2; c++) bytes.setInt16(44 + i * 4 + c * 2, Math.max(-1, Math.min(1, channels[c][i])) * 32767, true);
   }
-  return new Uint8Array(bytes.buffer);
+  return { bytes: new Uint8Array(bytes.buffer), sung: !!buffer };
 }
 
 // ---------- drawing ----------
@@ -251,7 +231,7 @@ function drawRoll() {
 
   c.strokeStyle = line;
   c.lineWidth = 1;
-  const barStep = song.beats > 256 ? 16 : 4;
+  const barStep = song.beats > 256 ? song.bar * 4 : song.bar;
   c.beginPath();
   for (let b = 0; b <= song.beats; b += barStep) { c.moveTo(Math.round(x(b)) + 0.5, top); c.lineTo(Math.round(x(b)) + 0.5, height); }
   c.stroke();
@@ -332,6 +312,7 @@ function renderStudio() {
   }
   $('studioErrors').textContent = song.errors.join('\n');
   $('studioPlay').disabled = $('studioExport').disabled = !song.beats;
+  renderVoice();
   renderSelection();
   drawRoll();
 }
@@ -345,6 +326,7 @@ function liveSong() {
 
 async function refreshStudio() {
   if (!studio.open) return;
+  if (studio.singer?.installing) checkSinger();
   // the tab reads every chat's folder, so it looks less often while nothing is being written
   if (studio.library && !state.running && studio.key && Date.now() - studio.polled < 3000) return;
   studio.polled = Date.now();
@@ -393,6 +375,7 @@ function showStudio(on) {
   if (!on) return stopSong();
   studio.key = '';
   studio.timer = setInterval(refreshStudio, 700);
+  checkSinger();
   refreshStudio();
 }
 
@@ -444,7 +427,12 @@ $('studioNew').addEventListener('click', newSong);
 
 // ---------- picking a part to rebuild ----------
 
-const barsOf = sel => `bar${sel.to - sel.from > 4 ? 's' : ''} ${sel.from / 4 + 1}${sel.to - sel.from > 4 ? `–${sel.to / 4}` : ''}`;
+const barsOf = sel => {
+  const bar = studioSong()?.bar || 4;
+  const first = Math.round(sel.from / bar) + 1;
+  const last = Math.round(sel.to / bar);
+  return last > first ? `bars ${first}–${last}` : `bar ${first}`;
+};
 const sectionsIn = (song, sel) => song.sections.map((s, i) => ({ ...s, at: i + 1 })).filter(s => s.start < sel.to && s.start + s.beats > sel.from);
 
 // What the selection means, in words for the chat and in detail for the AI. Null: the whole song.
@@ -461,13 +449,13 @@ function studioScope() {
   const note = [
     `This message is about one part of the song in the file ${entry.name}. Edit that file; don't write a new song.`,
     `Change ONLY ${who} in ${sel ? `${barsOf(sel)} (beats ${sel.from} to ${sel.to} from the start)` : 'the song'}. Every other note, the tempo and the instruments must stay exactly as they are.`,
-    sel ? `The order is "play: ${song.sections.map(s => s.name).join(' ')}". The selected bars are in ${parts.map(p => `position ${p.at} of that list ("${p.name}", which is bars ${p.start / 4 + 1} to ${(p.start + p.beats) / 4})`).join(' and ')}.` : '',
+    sel ? `The order is "play: ${song.sections.map(s => s.name).join(' ')}". The selected bars are in ${parts.map(p => `position ${p.at} of that list ("${p.name}", which is bars ${p.start / song.bar + 1} to ${(p.start + p.beats) / song.bar})`).join(' and ')}.` : '',
     sel ? 'A section sounds the same everywhere "play:" names it. If a section you need to change also plays outside the selected bars, copy it under a new name (for example chorus2), change only the copy, and put the new name at that position in "play:".' : '',
   ].filter(Boolean).join(' ');
   return { label, note, key: studio.file, sel, tracks: new Set(tracks), outside: outsideNotes(song, sel, new Set(tracks)), all: noteKeys(song.notes) };
 }
 
-const noteKeys = notes => notes.map(n => `${n.track} ${n.t} ${n.d} ${n.midi ?? ''}`).sort().join('|');
+const noteKeys = notes => notes.map(n => `${n.track} ${n.t} ${n.d} ${n.midi ?? ''} ${n.lyric ?? ''}`).sort().join('|');
 const outsideNotes = (song, sel, tracks) => noteKeys(song.notes.filter(n => (sel && (n.t < sel.from || n.t >= sel.to)) || (tracks.size && !tracks.has(n.track))));
 
 function studioSent(scope) {
@@ -540,8 +528,9 @@ $('studioRoll').addEventListener('pointermove', e => {
   if (!dragFrom || (!dragged && Math.abs(e.clientX - dragFrom.x) < 5)) return;
   dragged = true;
   const [a, b] = [dragFrom.beat, beatAt(e)].sort((p, q) => p - q);
-  const from = Math.floor(a / 4) * 4;
-  studio.sel = { from, to: Math.min(studioSong().beats, Math.max(from + 4, Math.ceil(b / 4) * 4)) };
+  const bar = studioSong().bar;
+  const from = Math.floor(a / bar) * bar;
+  studio.sel = { from, to: Math.min(studioSong().beats, Math.max(from + bar, Math.ceil(b / bar) * bar)) };
   renderSelection();
   drawRoll();
 });
@@ -558,11 +547,23 @@ $('studioExport').addEventListener('click', async () => {
   $('studioStatus').textContent = 'Saving…';
   try {
     const { chat = state.chatId, name } = studioEntry();
-    const r = await api.saveWav(chat, name, await renderWav(song));
-    $('studioStatus').textContent = r.error || `Saved ${r.name} in the project folder.`;
+    await getVocal(studioEntry());   // says "Singing…" while it works
+    $('studioStatus').textContent = 'Saving…';
+    const wav = await renderWav(song);
+    const r = await api.saveWav(chat, name, wav.bytes);
+    $('studioStatus').textContent = r.error || `Saved ${r.name} in the project folder.${!hasVoice(song) ? '' : wav.sung ? ` If you publish it, credit: ${studio.singer.credit}.` : ' The singing is not in it.'}`;
   } catch (err) {
     $('studioStatus').textContent = err.message;
   }
+});
+$('studioTerms').addEventListener('click', () => api.singerTerms());
+$('studioGetSinger').addEventListener('click', async () => {
+  const poll = setInterval(checkSinger, 500);
+  $('studioGetSinger').hidden = true;
+  const r = await api.getSinger();
+  clearInterval(poll);
+  await checkSinger();
+  $('studioStatus').textContent = r.error || 'The singer is ready. Press Play.';
 });
 $('studioExample').addEventListener('click', () => {
   if (studio.library && !studio.composing) newSong();

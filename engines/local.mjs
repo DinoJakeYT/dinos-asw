@@ -596,7 +596,24 @@ export async function run(ctx) {
   const system = forThisSystem(systemPrompt(chat.cwd, ctx.instructions, chosen, { canPropose: !!ctx.proposeSkill, pluginTools: ctx.pluginTools || [] }));
   const store = ctx.store || chat;   // a team helper keeps its own conversation and plan
   let history = store.localHistory || [];
-  history.push({ role: 'user', content: ctx.text });
+  // attached photos and video frames: a model that sees gets the pictures, others a description of them
+  let said = ctx.text;
+  let attached;
+  if (ctx.images?.length) {
+    if (await vision.modelHasVision(ctx.model)) attached = ctx.images;
+    else {
+      ctx.activity?.('Looking at the attached pictures');
+      for (const image of ctx.images.slice(0, 6)) {
+        const d = await vision.describe(image, { signal: ctx.signal }).catch(() => null);
+        if (!d) {
+          said += '\n\n(You cannot see pictures, and no vision model is installed to describe them. Tell the user that, and suggest a model that sees images.)';
+          break;
+        }
+        said += `\n\n(What a vision model sees in ${path.basename(image)}: ${d.text})`;
+      }
+    }
+  }
+  history.push({ role: 'user', content: said, ...(attached ? { imagePaths: attached } : {}) });
   ctx.setSession('hatch-local');
 
   // what this turn has done so far

@@ -14,7 +14,7 @@ els.input.addEventListener('keydown', e => {
     sendMessage();
   }
 });
-els.send.addEventListener('click', () => (state.running && !els.input.value.trim() ? api.stop(state.chatId) : sendMessage()));
+els.send.addEventListener('click', () => (state.running && !hasDraft() ? api.stop(state.chatId) : sendMessage()));
 els.newChat.addEventListener('click', newChat);
 els.settingsBtn.addEventListener('click', () => openSettings());
 els.bannerBtn.addEventListener('click', () => onBannerAction(els.bannerBtn.dataset.action));

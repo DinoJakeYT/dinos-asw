@@ -236,6 +236,8 @@ els.messages.addEventListener('click', e => {
   if (undo) return void undoTo(Number(undo.dataset.undo));
   const redo = t.closest('[data-redo]');
   if (redo) return void redoFrom(Number(redo.dataset.redo));
+  const file = t.closest('[data-file]');
+  if (file) return void api.openPath(file.dataset.file);
   const head = t.closest('.card > .head');
   if (head) {
     const card = head.parentElement;
@@ -296,7 +298,16 @@ function renderItem(i, wasOpen) {
             <div class="umeta">${status ? `<span class="q">${esc(status)}</span>` : ''}${it.checkpoint ? `<button class="undo" data-undo="${i}" title="Put the project files back to how they were before this message">${svg(ICON.undo)} Undo changes since this</button>` : ''}</div>
           </div>
         </div>`);
-      row.querySelector('.bubble').textContent = it.text;
+      const bubble = row.querySelector('.bubble');
+      bubble.textContent = it.text;
+      if (it.files?.length) {
+        if (!it.text) bubble.hidden = true;
+        bubble.before(el(`<div class="ufiles">${it.files.map(f => `
+          <button class="ufile${f.views.length ? '' : ' plain'}" data-file="${esc(f.file)}" title="Open ${esc(f.name)}">
+            ${f.views.length ? `<img src="${esc(fileUrl(f.views[0]))}" alt="${esc(f.name)}">` : esc(f.name)}
+            ${f.kind === 'video' && f.views.length ? '<span class="att-play">&#9654;</span>' : ''}
+          </button>`).join('')}</div>`));
+      }
       return row;
     }
     case 'assistant': {
@@ -567,11 +578,11 @@ function setRunning(on) {
 
 // While the AI works the button stops it, unless there's a message to send: that goes to the AI at its next step.
 function refreshSendButton() {
-  const typed = !!els.input.value.trim();
+  const typed = typeof hasDraft === 'function' ? hasDraft() : !!els.input.value.trim();
   const stop = state.running && !typed;
   els.send.classList.toggle('stop', stop);
   els.send.title = stop ? 'Stop' : state.running ? 'Send now (the AI sees it at its next step, without stopping)' : 'Send';
-  els.send.disabled = !state.running && (!typed || !state.ready);
+  els.send.disabled = (typeof attaching === 'number' && attaching > 0) || (!state.running && (!typed || !state.ready));
   els.input.placeholder = state.running ? 'Add something while it works…'
     : document.body.classList.contains('page-music') ? 'Ask for a song, or a change…' : 'Message Dinos ASW…';
 }
@@ -584,24 +595,34 @@ function autosize() {
 
 async function sendMessage() {
   const text = els.input.value.trim();
-  if (!text || (!state.running && !state.ready)) return;
+  if (!hasDraft() || attaching || (!state.running && !state.ready)) return;
+  const attached = takeAttachments();
   els.input.value = '';
   autosize();
   // a part of a song picked in the Studio: the message is about that part only
   const scope = studioScope();
   const shown = scope ? `${text}\n\n(Only ${scope.label})` : text;
+  // if the files can't be saved, put everything back in the box
+  const failed = error => {
+    attached.restore();
+    els.input.value = els.input.value || text;
+    autosize();
+    confirmBox({ title: 'Couldn\'t send that', text: error, yes: 'OK' });
+  };
   const music = document.body.classList.contains('page-music');
   if (scope) studioSent(scope);
   if (state.running) {   // it shows up in the chat right away, marked as waiting for the AI's next step
-    await api.send({ chatId: state.chatId, text: shown, music });
+    const sent = await api.send({ chatId: state.chatId, text: shown, music, attachments: attached.list });
+    if (sent.error) failed(sent.error);
     return;
   }
 
   const wasNew = !state.chatId;
   const r = await api.send({
-    chatId: state.chatId, text: shown, music, note: scope?.note,
+    chatId: state.chatId, text: shown, music, note: scope?.note, attachments: attached.list,
     model: currentModel(), team: currentTeam()?.id || null, permission: currentPermission(), cwd: state.draft.cwd,
   });
+  if (r.error) return failed(r.error);
   if (r.busy) return;
   if (wasNew) {
     state.chatId = r.chatId;
