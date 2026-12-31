@@ -116,8 +116,15 @@ function describeTool(it) {
         icon: ICON.handoff, verb: `Asked ${inp.agent || 'a helper'}`, target: String(inp.task || '').split('\n')[0],
         sections: [['Task', inp.task], ['Report', it.result]],
       };
-    default:
+    default: {
+      const desktop = /desktop_(check|confirm|screenshot|action|annotate)$/.exec(it.name)?.[1];
+      if (desktop) {
+        const verbs = { check: 'Checking it can see', confirm: 'Confirmed it can see', screenshot: 'Looked at the screen', action: 'Desktop', annotate: 'Pointed at the screen' };
+        const what = desktop === 'action' ? [inp.type?.replace('_', ' '), inp.text ? `“${inp.text}”` : inp.keys?.join('+'), inp.intent].filter(Boolean).join(' · ') : '';
+        return { icon: ICON.spark, verb: verbs[desktop], target: what, sections: [['Result', it.result]] };
+      }
       return { icon: ICON.spark, verb: it.name, target: '', sections: [['Input', it.input ? JSON.stringify(it.input, null, 2) : ''], ['Result', it.result]] };
+    }
   }
 }
 
@@ -139,6 +146,8 @@ function cardImage(it, d) {
   }
   return null;
 }
+
+const cardKind = name => (/^(Bash|PowerShell|run_command)$|shell|exec/i.test(name) ? 'k-run' : /^(Write|Edit|MultiEdit|NotebookEdit|Patch)$|write_file|edit_file/i.test(name) ? 'k-write' : /^(Read|Grep|Glob|LS)$/.test(name) ? 'k-read' : 'k-other');
 
 function toolCard(it, wasOpen, index) {
   const d = describeTool(it);
@@ -206,7 +215,7 @@ function toolCard(it, wasOpen, index) {
   const userOpen = wasOpen === true || wasOpen === 'user';
   const open = pending || proposal || userOpen || autoOpen || d.todos || (image && wasOpen !== 'closed') ? ' open' : '';
   const card = el(`
-    <div class="card${pending || proposal ? ' perm' : ''}${open}"${autoOpen && !userOpen && !pending ? ' data-auto="1"' : ''}${wasOpen === 'closed' ? ' data-user-closed="1"' : ''}>
+    <div class="card ${cardKind(it.name)} st-${it.status === 'running' ? 'running' : it.status === 'done' ? 'done' : 'error'}${pending || proposal ? ' perm' : ''}${open}"${autoOpen && !userOpen && !pending ? ' data-auto="1"' : ''}${wasOpen === 'closed' ? ' data-user-closed="1"' : ''}>
       <div class="head">
         <span class="icon">${svg(d.icon)}</span>
         <span class="verb">${esc(d.verb)}</span>
@@ -283,10 +292,13 @@ function startsGroup(i) {
 function aiRow(i, content) {
   const it = state.chat.items[i];
   const first = startsGroup(i);
-  const who = it.agent ? `${it.agent} · ${shortModel(it.agentModel || `${it.by}:`)}` : providerName(it.by || 'sub');
+  const [provider, model] = writtenBy(it);
+  const identity = identityFor(provider, model);
+  const who = it.agent ? `${it.agent} · ${shortModel(it.agentModel || `${it.by}:`)}`
+    : identity?.name ? `${identity.name} · ${shortModel(`${provider}:${model}`)}` : providerName(it.by || 'sub');   // its own name never hides which model it is
   const row = el(`<div class="row ai${first ? ' first' : ''}${it.agent && it.agent !== 'Lead' ? ' helper' : ''}"></div>`);
-  row.appendChild(first ? el(`<div class="avatar" title="${esc(who)}">${avatarSvg(familyOf(it.by))}</div>`) : el('<div class="avatar-space"></div>'));
-  if (first && it.agent) {
+  row.appendChild(first ? el(`<div class="avatar" title="${esc(who)}">${faceSvg(provider, model, identity)}</div>`) : el('<div class="avatar-space"></div>'));
+  if (first && (it.agent || identity?.name)) {
     const stack = el('<div class="stack"><div class="agent-label"></div></div>');
     stack.firstChild.textContent = who;
     stack.appendChild(content);
@@ -307,9 +319,10 @@ function renderItem(i, wasOpen) {
         <div class="row user">
           <div class="ucol">
             <div class="bubble${it.queued ? ' queued' : ''}"></div>
-            <div class="umeta">${status ? `<span class="q">${esc(status)}</span>` : ''}${it.checkpoint ? `<button class="undo" data-undo="${i}" title="Put the project files back to how they were before this message">${svg(ICON.undo)} Undo changes since this</button>` : ''}</div>
+            <div class="umeta">${status ? `<span class="q">${esc(status)}</span>` : ''}${it.queued === 'waiting' ? '<button class="send-now" title="Stop what the AI is doing and give it this message right away">Send now</button>' : ''}${it.checkpoint ? `<button class="undo" data-undo="${i}" title="Put the project files back to how they were before this message">${svg(ICON.undo)} Undo changes since this</button>` : ''}</div>
           </div>
         </div>`);
+      row.querySelector('.send-now')?.addEventListener('click', e => { e.target.disabled = true; api.sendNow(state.chatId); });
       const bubble = row.querySelector('.bubble');
       bubble.textContent = it.text;
       if (it.files?.length) {
@@ -319,6 +332,7 @@ function renderItem(i, wasOpen) {
             ${f.views.length ? `<img src="${esc(fileUrl(f.views[0]))}" alt="${esc(f.name)}">` : esc(f.name)}
             ${f.kind === 'video' && f.views.length ? '<span class="att-play">&#9654;</span>' : ''}
           </button>`).join('')}</div>`));
+        dressPictures(row.querySelector('.ufiles'), splitModel(it.model).provider, it.files);
       }
       return row;
     }
@@ -326,11 +340,17 @@ function renderItem(i, wasOpen) {
       const bubble = el('<div class="bubble"></div>');
       bubble.innerHTML = md(it.text);
       const row = aiRow(i, bubble);
+      dressBubble(row, bubble, it.by || 'sub', firstWords(i));
       if (!it.text.trim()) row.style.display = 'none';
       return row;
     }
-    case 'tool':
-      return aiRow(i, toolCard(it, wasOpen, i));
+    case 'tool': {
+      const row = aiRow(i, toolCard(it, wasOpen, i));
+      dressTool(row, it.by || 'sub');
+      return row;
+    }
+    case 'faceoff':
+      return faceoffCard(i, it);
     case 'error':
       return el(`<div class="note err">${esc(it.text)}</div>`);
     default:
@@ -365,6 +385,7 @@ function flushUpdates() {
       if (it.type === 'assistant' && old.querySelector('.bubble')) {
         const next = el('<div class="bubble"></div>');
         next.innerHTML = md(it.text);
+        dressBubble(old, next, it.by || 'sub', firstWords(i));
         morph(old.querySelector('.bubble'), next);
         old.style.display = it.text.trim() ? '' : 'none';
       } else {
@@ -388,10 +409,13 @@ function updateTyping() {
     || (last.type === 'tool' && last.status !== 'running' && last.perm?.status !== 'pending')
     || (last.type === 'assistant' && !last.text.trim()));
   if (show) {
-    const fam = workingFamily(items);
+    const [provider, model] = workingModel(items);
+    const identity = identityFor(provider, model);
+    const fam = identityKey(provider, model) + Math.floor(Date.now() / 4000);
     if (!typingEl || typingEl.dataset.fam !== fam) {
       typingEl?.remove();
-      typingEl = el(`<div class="row ai" data-fam="${fam}"><div class="avatar">${avatarSvg(fam)}</div><div class="bubble typing"><i></i><i></i><i></i></div></div>`);
+      typingEl = el(`<div class="row ai" data-fam="${esc(fam)}"><div class="avatar">${faceSvg(provider, model, identity)}</div>${thinkingBubble(identity)}</div>`);
+      dressTool(typingEl, provider);
     }
     els.messages.appendChild(typingEl);   // keeps it last
   } else if (typingEl?.parentNode) {
@@ -400,11 +424,12 @@ function updateTyping() {
 }
 
 // Whose turn it is: a helper while the lead waits on it, otherwise the chat's AI.
-function workingFamily(items) {
+function workingModel(items) {
   const team = currentTeam();
   const asked = team && [...items].reverse().find(x => x.type === 'tool' && /delegate$/i.test(x.name) && x.status === 'running');
   const helper = asked && team.helpers.find(h => h.name.toLowerCase() === String(asked.input?.agent || '').toLowerCase());
-  return familyOf(splitModel(helper ? helper.model : currentModel()).provider);
+  const { provider, model } = splitModel(helper ? helper.model : currentModel());
+  return [provider, model];
 }
 
 function renderChat() {
@@ -435,6 +460,8 @@ const PERMS = {
 
 function renderHeader() {
   const chat = state.chat;
+  dressPictures($('attachList'), splitModel(currentModel()).provider);
+  dressRoom(splitModel(currentModel()).provider);
   els.title.textContent = chat?.title || 'New chat';
   const cwd = chat ? chat.cwd : state.draft.cwd;
   els.folderLabel.textContent = cwd ? baseName(cwd) : 'New folder';
@@ -452,8 +479,11 @@ function renderHeader() {
     els.modelBtn.innerHTML = `${svg(ICON.team).replace('<svg', '<svg class="team-ico"')}<span>${esc(team.name)}</span>${caret}`;
     els.welcomeUsing.innerHTML = `${avatarSvg(familyOf(splitModel(model).provider))}<span>Team ${esc(team.name)}: ${esc(shortModel(team.lead))} leads, helped by ${esc(team.helpers.map(h => `${h.name} (${shortModel(h.model)})`).join(', '))}</span>`;
   } else {
-    els.modelBtn.innerHTML = `${avatarSvg(familyOf(splitModel(model).provider))}<span>${esc(modelLabel(model))}</span>${caret}`;
-    els.welcomeUsing.innerHTML = `${avatarSvg(familyOf(splitModel(model).provider))}<span>Using ${esc(modelLabel(model))}</span>`;
+    const { provider, model: id } = splitModel(model);
+    const own = identityFor(provider, id)?.name;
+    const label = own ? `${own} (${modelLabel(model)})` : modelLabel(model);
+    els.modelBtn.innerHTML = `${faceSvg(provider, id)}<span>${esc(label)}</span>${caret}`;
+    els.welcomeUsing.innerHTML = `${faceSvg(provider, id)}<span>Using ${esc(label)}</span>`;
   }
   updateBanner();
   renderUsageMeter();
@@ -596,7 +626,9 @@ function refreshSendButton() {
   els.send.title = stop ? 'Stop' : state.running ? 'Send now (the AI sees it at its next step, without stopping)' : 'Send';
   els.send.disabled = (typeof attaching === 'number' && attaching > 0) || (!state.running && (!typed || !state.ready));
   els.input.placeholder = state.running ? 'Add something while it works…'
-    : document.body.classList.contains('page-music') ? 'Ask for a song, or a change…' : 'Message Dinos ASW…';
+    : document.body.classList.contains('page-music') ? 'Ask for a song, or a change…'
+    : document.body.classList.contains('page-desktop') ? 'Tell Raptor what to do on your screen…'
+    : state.chat?.members ? `Message all ${state.chat.members.length}, or start with a name for just one…` : 'Message Dinos ASW…';
 }
 
 function autosize() {
@@ -641,7 +673,7 @@ async function sendMessage() {
   const from = state.chatId;
   const r = await sendIt({
     chatId: state.chatId, text: shown, music, note: scope?.note, attachments: attached.list,
-    model: currentModel(), team: currentTeam()?.id || null, permission: currentPermission(), cwd: state.draft.cwd,
+    model: currentModel(), team: currentTeam()?.id || null, permission: currentPermission(), cwd: state.draft.cwd, desktop: page === 'desktop',
   });
   if (r.error) return failed(r.error);
   if (r.busy || state.chatId !== from) return;   // another chat was opened while the files were copied
@@ -731,7 +763,7 @@ els.playBtn.addEventListener('click', async () => {
 async function openChat(id, { inMusic } = {}) {
   const chat = await api.getChat(id);
   if (!chat) return refreshList();
-  if (!inMusic) showPage(null);
+  if (!inMusic) showPage(chat.desktop ? 'desktop' : null);
   state.chatId = id;
   state.chat = chat;
   state.activity = chat.activity || [];
@@ -745,7 +777,7 @@ async function openChat(id, { inMusic } = {}) {
 }
 
 function newChat(options) {
-  if (!options?.inMusic) showPage(null);
+  if (!options?.inMusic && page !== 'desktop') showPage(null);
   state.chatId = null;
   state.chat = null;
   state.activity = [];
@@ -778,9 +810,12 @@ function renderActivity() {
   const now = Date.now();
   morphChildren(els.activity, list.map(a => {
     const who = a.agent ? `${a.agent} · ${shortModel(a.model)}` : shortModel(a.model);
+    const { provider, model } = splitModel(a.model);
+    const words = identityFor(provider, model)?.words;
+    const what = a.status === 'Thinking' && words?.length ? words[Math.floor((now - a.statusSince) / 4000) % words.length] : a.status;
     return `<div class="act-row" title="Working for ${fmtElapsed(now - a.since)}">
-      ${avatarSvg(familyOf(splitModel(a.model).provider)).replace('class="av"', 'class="av mini-av"')}
-      <span class="who">${esc(who)}</span><span class="what">${esc(a.status)}</span>
+      ${faceSvg(provider, model).replace('class="av"', 'class="av mini-av"')}
+      <span class="who">${esc(who)}</span><span class="what">${esc(what)}</span>
       <span class="spinner"></span><span class="time">${fmtElapsed(now - a.statusSince)}</span></div>`;
   }).join(''));
   if (!activityTimer) activityTimer = setInterval(renderActivity, 1000);
@@ -789,6 +824,12 @@ function renderActivity() {
 // ---------- events from the app ----------
 
 api.onChatEvent(ev => {
+  soundFor(ev);
+  // another AI took over (the first one ran out)
+  if (ev.kind === 'model') {
+    if (state.chat && ev.chatId === state.chatId) { state.chat.model = ev.model; renderHeader(); }
+    return;
+  }
   if (ev.kind === 'agents') {
     if (state.chat && ev.chatId === state.chatId) {
       Object.assign(state.chat, { agents: ev.agents, leadTokens: ev.leadTokens });

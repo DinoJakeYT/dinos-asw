@@ -24,6 +24,18 @@
           <svg viewBox="0 0 20 20"><path d="M7 3v4M13 3v4M5 7h10v3a5 5 0 0 1-10 0zM10 15v3"/></svg>
           Plugins
         </button>
+        <button class="nav-item" data-page="agents">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="6.5" r="3"/><path d="M4 17c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/></svg>
+          Agents
+        </button>
+        <button class="nav-item" data-page="looks" title="Each AI's profile and look">
+          <svg viewBox="0 0 20 20"><path d="M10 3l1.8 5.2L17 10l-5.2 1.8L10 17l-1.8-5.2L3 10l5.2-1.8z"/></svg>
+          Studio
+        </button>
+        <button class="nav-item" data-page="desktop" title="Raptor sees your screen and uses the mouse and keyboard">
+          <svg viewBox="0 0 20 20"><path d="M3 4.5h14v9H3zM7 17h6M10 13.5V17M8 7l4 2-1.7.5L9.8 11z"/></svg>
+          <span>Raptor</span>
+        </button>
       </div>
       <div class="list-head">
         <span>Chats</span>
@@ -42,6 +54,7 @@
     </aside>
 
     <main>
+      <div id="lookBg"></div>
       <header id="topbar">
         <div id="chatTitle">New chat</div>
         <div class="spacer"></div>
@@ -56,6 +69,10 @@
         <button id="musicBtn" class="chip" title="Music Studio: hear and watch the songs the AI writes">
           <svg viewBox="0 0 20 20"><path d="M8 15V4l8-1.5V13"/><circle cx="5.8" cy="15" r="2.2"/><circle cx="13.8" cy="13" r="2.2"/></svg>
           <span>Music</span>
+        </button>
+        <button id="desktopBtn" class="chip" title="Let the AI see your screen and use the mouse and keyboard">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 17h6M10 13.5V17"/></svg>
+          <span id="desktopLabel">Turn on Raptor</span>
         </button>
         <button id="folderBtn" class="chip" title="Project folder">
           <svg viewBox="0 0 20 20"><path d="M2.5 5.5a1 1 0 0 1 1-1h4l1.5 2h7.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/></svg>
@@ -89,13 +106,20 @@
         </div>
         <div id="scopeChip" class="scope-chip" hidden><span></span><button class="icon-btn" title="Change the whole song instead">&#10005;</button></div>
         <div id="attachList" class="attach-list" hidden></div>
+        <div id="micLine" class="mic-line" hidden></div>
         <div class="box">
           <input id="attachInput" type="file" accept="image/*,video/*,.mkv" multiple hidden>
           <button id="attachBtn" class="attach-btn" title="Attach photos or videos (you can also drop or paste them)">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.5 9.5l-5.2 5.2a3.2 3.2 0 0 1-4.5-4.5l6-6a2.1 2.1 0 0 1 3 3l-5.9 5.9a1 1 0 0 1-1.5-1.5l5.2-5.2"/></svg>
           </button>
+          <button id="micBtn" class="attach-btn mic-btn" title="Talk to the AI (starts the microphone)">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="2.5" width="5" height="9" rx="2.5"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5"/></svg>
+          </button>
           <button id="nightBtn" class="night-btn" title="Work on this overnight" hidden>
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z"/></svg>
+          </button>
+          <button id="faceBtn" class="attach-btn" title="Face-off: give the same request to several AIs and keep the best version">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2.5" y="4" width="6" height="12" rx="1.5"/><rect x="11.5" y="4" width="6" height="12" rx="1.5"/></svg>
           </button>
           <textarea id="input" rows="1" placeholder="Message Dinos ASW…"></textarea>
           <button id="send" title="Send" disabled>
@@ -105,6 +129,41 @@
         </div>
       </footer>
     </main>
+
+    <section id="subagentsPage" class="page" hidden>
+      <div class="page-inner">
+        <h2>Agents</h2>
+        <p class="hint">Sub-agents that have done work here, in Claude Code or in the Claude app. Make one your main AI and it remembers what it did, or tick a few to make a team with no lead: separate agents, each with its own memory. <b>Save</b> keeps a copy: Claude clears old ones after a while.</p>
+        <div class="line">
+          <input type="text" id="subSearch" placeholder="Search by task, type or project…">
+          <label class="sub-only"><input type="checkbox" id="subSavedOnly"> Saved only</label>
+        </div>
+        <div class="line" id="subPicked" hidden>
+          <span id="subPickedText"></span>
+          <button class="btn primary" id="subMerge">Make a team (no lead)</button>
+          <button class="btn" id="subEach">A chat for each</button>
+          <button class="btn" id="subSaveAll">Save</button>
+          <button class="btn" id="subClear">Clear</button>
+        </div>
+        <span class="status-text" id="subStatus"></span>
+        <div id="subList"></div>
+      </div>
+    </section>
+
+    <div class="page" id="looksPage" hidden>
+      <nav id="stAis"></nav>
+      <section id="stStage">
+        <div class="st-top"><h2 id="stName"></h2><div class="st-tabs"><button class="st-tab" data-tab="profile">Profile</button><button class="st-tab" data-tab="look">Look</button></div></div>
+        <p class="hint" id="stNote"></p>
+        <div id="stPreview"></div>
+        <div class="st-actions"><button id="stUse" class="btn primary">Use this</button><button id="stDiscard" class="btn">Discard</button><button id="stReset" class="btn">Back to normal</button><label class="check-line" id="stSounds"><input type="checkbox" id="lookSounds"> Play sounds</label></div>
+      </section>
+      <aside id="stSide">
+        <div id="stLog"></div>
+        <textarea id="stInput" rows="2"></textarea>
+        <div class="st-actions"><button id="stSend" class="btn primary">Send</button><button id="stDesign" class="btn">Design it for me</button></div>
+      </aside>
+    </div>
 
     <section id="pluginsPage" class="page" hidden>
       <div class="page-inner">
@@ -255,6 +314,7 @@
         <div id="agentSteps" class="am-steps"></div>
         <div class="am-actions">
           <button id="agentOpen" class="btn">Open transcript</button>
+          <button id="agentPromote" class="btn" title="Carry this sub-agent on in its own chat">Make main agent</button>
           <button id="agentStop" class="btn danger">Stop agent</button>
         </div>
       </div>
@@ -383,7 +443,7 @@
 
           <div class="pane" data-pane="teams">
             <h3>Teams</h3>
-            <p class="hint">A team is a lead AI plus helper AIs it can hand work to. The lead plans and checks; helpers do the hands-on coding, building and testing. Give the heavy work to a local model or a cheaper AI to save usage on the important one. Pick a team from the AI menu at the top of a chat.</p>
+            <p class="hint">A team is a lead AI plus helper AIs it can hand work to, or, with <b>No lead</b>, separate AIs that all answer you. The lead plans and checks; helpers do the hands-on coding, building and testing. Give the heavy work to a local model or a cheaper AI to save usage on the important one. Pick a team from the AI menu at the top of a chat.</p>
             <div id="teamList" class="team-list"></div>
             <div class="line"><button class="btn primary" id="teamNew">New team</button></div>
             <p class="hint">Claude (subscription, API key, OpenRouter, custom), ChatGPT/OpenAI and local models can lead. Any AI can be a helper. Helpers work one at a time in the chat's project folder, and each keeps its own memory of the chat.</p>
@@ -434,6 +494,8 @@
             <h3>Permissions</h3>
             <p class="hint">What new chats may do without asking. Each chat can change it from the shield button at the top.</p>
             <div id="defaultPerms" style="display:flex;flex-direction:column;gap:8px"></div>
+            <h3>Usage limits</h3>
+            <label class="check-line"><input type="checkbox" id="carryOn"> Carry on when an AI hits its limit: hand the chat to another AI you're signed in to (your other account first; never a paid API key)</label>
             <h3>Display</h3>
             <label class="check-line"><input type="checkbox" id="showMeter"> Show the usage meter in the sidebar</label>
             <label class="check-line"><input type="checkbox" id="notifyOn"> Desktop notifications when an AI finishes or needs your approval (only while Dinos ASW isn't in front)</label>
@@ -529,6 +591,26 @@
     </div>
   </dialog>
 
+  <dialog id="faceDlg">
+    <div class="dlg">
+      <div class="dlg-head">
+        <h2>Face-off</h2>
+        <button class="icon-btn" data-close title="Close"><svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+      </div>
+      <div class="dlg-body">
+        <label class="field">What should they all do?
+          <textarea id="faceText" rows="4"></textarea>
+        </label>
+        <div id="faceModels" class="face-models"></div>
+        <p class="hint">Pick 2 to 4. Each works in its own copy of the project, as its own chat, and uses its own usage. Nothing changes in your project until you keep one.</p>
+      </div>
+      <div class="dlg-foot">
+        <button class="btn" data-close>Cancel</button>
+        <button class="btn primary" id="faceStart">Start</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="skillDlg">
     <div class="dlg">
       <div class="dlg-head">
@@ -579,6 +661,7 @@
   <script src="../node_modules/marked/lib/marked.umd.js"></script>
   <script src="../node_modules/dompurify/dist/purify.min.js"></script>
   <script src="core.js"></script>
+  <script src="looks.js"></script>
   <script src="chat.js"></script>
   <script src="attach.js"></script>
   <script src="viewer.js"></script>
@@ -591,6 +674,9 @@
   <script src="synth.js"></script>
   <script src="music.js"></script>
   <script src="pages.js"></script>
+  <script src="subagents.js"></script>
+  <script src="desktop.js"></script>
+  <script src="faceoff.js"></script>
   <script src="boot.js"></script>
 </body>
 </html>

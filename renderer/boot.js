@@ -41,6 +41,7 @@ window.addEventListener('focus', () => {
 
 (async () => {
   state.settings = await api.getSettings();
+  applyLookStyles();
   newChat();
   await Promise.all([loadConnections(), loadUsage()]);
   renderUsageMeter();   // now the accounts are known too

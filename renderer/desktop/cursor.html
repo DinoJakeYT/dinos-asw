@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; width: 100vw; height: 100vh; }
+    body { font: 600 14px/1.35 "Segoe UI", sans-serif; color: #fff; user-select: none; }
+    #me { position: absolute; left: 0; top: 0; }
+    #me img { display: block; }
+    body.left #me img { transform: scaleX(-1); }
+    body.up #me img { transform: scaleY(-1); }
+    body.left.up #me img { transform: scale(-1, -1); }
+    #me svg { display: block; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .45)); }
+    #name { position: absolute; left: 17px; top: 24px; font-size: 11px; color: #111; background: #f59e0b; border-radius: 999px; padding: 0 8px; }
+    #say { position: absolute; left: 30px; top: 48px; max-width: 290px; background: #172033; border-radius: 14px; padding: 9px 14px; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); opacity: 0; transition: opacity .25s; overflow-wrap: anywhere; }
+    #say.on { opacity: 1; }
+    body.left #me { left: auto; right: 0; }
+    body.left #name { left: auto; right: 14px; }
+    body.left #say { left: auto; right: 30px; }
+    body.up #me { top: auto; bottom: 0; }
+    body.up #name { top: auto; bottom: 24px; }
+    body.up #say { top: auto; bottom: 48px; }
+    body.left #me svg { transform: scaleX(-1); }
+    body.up #me svg { transform: scaleY(-1); }
+    body.left.up #me svg { transform: scale(-1, -1); }
+  </style>
+</head>
+<body>
+  <div id="me"><svg width="26" height="30" viewBox="0 0 26 30"><path d="M1 1l8 25 4-10 11-2z" fill="#f59e0b" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg></div>
+  <span id="name">Raptor</span>
+  <div id="say"></div>
+</body>
+</html>

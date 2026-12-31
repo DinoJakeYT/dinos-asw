@@ -16,6 +16,21 @@ async function refreshList() {
 function renderList() {
   const list = els.list;
   list.innerHTML = '';
+  // Raptor's area lists its own chats and nothing else; everywhere else leaves them out
+  if (page === 'desktop') {
+    const back = el('<button class="raptor-back">&#8592; All chats</button>');
+    back.addEventListener('click', () => { showPage(null); newChat(); });
+    list.appendChild(back);
+    list.appendChild(el('<div class="section-label">Raptor chats</div>'));
+    const mine = state.chats.filter(c => c.desktop && (state.showHidden || !c.hidden));
+    for (const c of mine) list.appendChild(chatRow(c));
+    if (!mine.length) list.appendChild(el('<div class="empty">No Raptor chats yet</div>'));
+    const hidden = state.chats.filter(c => c.desktop && c.hidden).length;
+    els.toggleHidden.hidden = !hidden && !state.showHidden;
+    els.toggleHidden.innerHTML = state.showHidden ? `${svg(ICON.eyeOff)} Hide hidden chats` : `${svg(ICON.eye)} Show hidden (${hidden})`;
+    return;
+  }
+  const chats = state.chats.filter(c => !c.desktop);
   const show = state.showHidden;
   const gs = groups();
   const groupIds = new Set(gs.map(g => g.id));
@@ -23,7 +38,7 @@ function renderList() {
   const isHidden = c => c.hidden || (c.groupId && gs.find(g => g.id === c.groupId)?.hidden);
 
   for (const g of gs.filter(visibleGroup)) {
-    const members = state.chats.filter(c => c.groupId === g.id && (show || !c.hidden));
+    const members = chats.filter(c => c.groupId === g.id && (show || !c.hidden));
     list.appendChild(groupHead(g, members.length));
     if (!g.collapsed) {
       const body = el('<div class="group-body"></div>');
@@ -33,16 +48,16 @@ function renderList() {
     }
   }
 
-  const loose = state.chats.filter(c => (!c.groupId || !groupIds.has(c.groupId)) && (show || !c.hidden));
+  const loose = chats.filter(c => (!c.groupId || !groupIds.has(c.groupId)) && (show || !c.hidden));
   if (gs.some(visibleGroup)) {
     const label = el('<div class="section-label">Chats</div>');
     dropTarget(label, null);
     list.appendChild(label);
   }
   for (const c of loose) list.appendChild(chatRow(c));
-  if (!state.chats.length) list.appendChild(el('<div class="empty">No chats yet</div>'));
+  if (!chats.length) list.appendChild(el('<div class="empty">No chats yet</div>'));
 
-  const hiddenCount = state.chats.filter(isHidden).length + gs.filter(g => g.hidden).length;
+  const hiddenCount = chats.filter(isHidden).length + gs.filter(g => g.hidden).length;
   els.toggleHidden.hidden = !hiddenCount && !show;
   els.toggleHidden.innerHTML = show ? `${svg(ICON.eyeOff)} Hide hidden chats` : `${svg(ICON.eye)} Show hidden (${hiddenCount})`;
 }
@@ -50,7 +65,7 @@ function renderList() {
 function chatRow(c) {
   const row = el(`
     <div class="chat-item${c.id === state.chatId ? ' active' : ''}${c.hidden ? ' is-hidden' : ''}" draggable="true">
-      ${avatarSvg(familyOf(splitModel(c.model).provider)).replace('class="av"', 'class="av mini-av"')}
+      ${faceSvg(splitModel(c.model).provider, splitModel(c.model).model).replace('class="av"', 'class="av mini-av"')}
       <span class="title"></span>
       ${c.overnight ? '<svg class="moon" viewBox="0 0 20 20" aria-label="Working overnight"><path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z"/></svg>' : c.running ? '<span class="dot"></span>' : ''}
       <button class="icon-btn more" title="More">${svg(ICON.more)}</button>
@@ -118,11 +133,11 @@ function chatMenu(c, anchor) {
     { label: 'Rename', icon: ICON.edit, onClick: () => startRename(anchor.closest('.chat-item'), c.title, t => setChatFields(c.id, { title: t })) },
     { label: c.hidden ? 'Unhide' : 'Hide', icon: c.hidden ? ICON.eye : ICON.eyeOff, desc: c.hidden ? '' : 'Keeps it out of the list (good for recording)', onClick: () => setChatFields(c.id, { hidden: !c.hidden }) },
     'sep',
-    { note: 'Move to' },
+    ...(c.desktop ? [] : [{ note: 'Move to' },
     ...gs.map(g => ({ label: g.name, icon: ICON.folder, checked: c.groupId === g.id, onClick: () => moveChat(c.id, g.id) })),
     { label: 'No folder', icon: ICON.list, checked: !c.groupId, onClick: () => moveChat(c.id, null) },
     { label: 'New folder…', icon: ICON.folder, onClick: () => createGroup(c.id) },
-    'sep',
+    'sep']),
     { label: 'Delete…', icon: ICON.err, danger: true, onClick: () => deleteChat(c) },
   ];
   openPopover(anchor, menu(items), { align: 'left' });

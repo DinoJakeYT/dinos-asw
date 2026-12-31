@@ -55,7 +55,8 @@ function zodShape(schema = {}) {
 }
 
 function hatchServer({ team, proposeSkill, createTeam, pluginTools = [] }) {
-  const reply = r => ({ content: [{ type: 'text', text: r.text }], isError: !r.ok });
+  // a tool may return a picture too (desktop screenshots)
+  const reply = r => ({ content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image', data: r.image.data, mimeType: r.image.mime }] : [])], isError: !r.ok });
   // Claude Code only runs several calls of a tool at once when it's marked read-only. These change
   // no files themselves; each helper's own file changes go through its own permission checks.
   const together = { annotations: { readOnlyHint: true } };
@@ -122,6 +123,9 @@ function toolStatus(name, input) {
   if (/wait_for_helpers$/.test(name)) return 'Waiting for helpers';
   if (/propose_skill$/.test(name)) return 'Proposing a skill';
   if (/create_team$/.test(name)) return 'Proposing a team';
+  if (/desktop_(screenshot|check|confirm)$/.test(name)) return 'Looking at the screen';
+  if (/playtest_/.test(name)) return 'Playtesting the game';
+  if (/desktop_action$/.test(name)) return input?.intent ? `Desktop: ${String(input.intent).slice(0, 60)}` : 'Using the desktop';
   switch (name) {
     case 'Write': return input?.file_path ? `Writing ${fileName(input.file_path)}` : 'Writing a file';
     case 'Edit': case 'MultiEdit': return input?.file_path ? `Editing ${fileName(input.file_path)}` : 'Editing a file';
@@ -186,7 +190,10 @@ export async function run(ctx) {
     allowDangerouslySkipPermissions: permission === 'full',
     additionalDirectories: [MEMORY_DIR],
     // a reviewer helper can look, build and run, but not change files
-    disallowedTools: ['AskUserQuestion', ...(ctx.noEdits ? EDIT_TOOLS : [])],
+    disallowedTools: ['AskUserQuestion', ...(ctx.noEdits ? EDIT_TOOLS : []),
+      // a team member talks to the others with @Name, not by messaging other Claude sessions on this PC
+      ...(ctx.groupMember ? ['SendMessage', 'ListAgents'] : []),
+      ...(ctx.noShell ? ['Bash', 'PowerShell'] : [])],
     // a message from a plugin gets only reading tools, so no allow rule in the user's own Claude settings
     // (and no connector) can let it change, run or publish anything
     ...(ctx.fromPlugin ? { tools: ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'TodoWrite'], strictMcpConfig: true } : {}),
@@ -195,10 +202,11 @@ export async function run(ctx) {
     skills: 'all',
     systemPrompt: { type: 'preset', preset: 'claude_code', append: ctx.instructions },
     abortController: ctx.abort,
-    env: providerEnv(provider, model),
+    // an agent with its own lasting memory writes there, not into Claude's memory for the project
+    env: { ...providerEnv(provider, model), ...(ctx.ownMemory ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {}) },
     stderr: data => console.error('[claude]', data),
     canUseTool: async (toolName, input, opts) => {
-      const readPlugin = ctx.pluginTools?.some(p => p.readOnly && toolName === `mcp__hatch__${p.name}`);
+      const readPlugin = ctx.pluginTools?.some(p => (p.readOnly || p.selfApproving) && toolName === `mcp__hatch__${p.name}`);
       if (permission === 'always' || HATCH_TOOLS.includes(toolName) || readPlugin) return { behavior: 'allow', updatedInput: input };
       if (permission === 'readonly') {
         return { behavior: 'deny', message: 'This chat is in read-only mode. Describe the change instead of making it.' };
@@ -222,6 +230,9 @@ export async function run(ctx) {
   }
 
   const run = query({ prompt: ctx.text, options });
+  // Stop and Send now mean now: the abort alone lets Claude carry on for a while if it is inside one of our tools
+  const kill = () => run.close?.();
+  ctx.abort.signal.addEventListener('abort', kill, { once: true });
   for await (const m of run) {
     if (m.parent_tool_use_id) {
       // a sub-agent's own messages stay out of the chat; its tool calls show in the agent map
@@ -311,4 +322,6 @@ export async function run(ctx) {
       }
     }
   }
+  // closed by us above: report it the way an abort is reported
+  if (ctx.abort.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
 }

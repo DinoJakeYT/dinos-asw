@@ -5,6 +5,7 @@ import { CODEX_EXE, getKey, cleanEnv, accountEnv, baseOf } from '../lib/config.m
 import { MEMORY_DIR } from '../lib/memory.mjs';
 import { refreshCodexLimits } from '../lib/usage.mjs';
 import { codexServer } from '../lib/teams.mjs';
+import * as codexModels from '../lib/codex-models.mjs';
 
 const SANDBOX = {
   readonly: { sandboxMode: 'read-only' },
@@ -31,7 +32,7 @@ export async function run(ctx) {
     skipGitRepoCheck: true,
     approvalPolicy: 'never',
     additionalDirectories: [MEMORY_DIR],
-    model: model || undefined,
+    model: model || (baseOf(provider) === 'chatgpt' && codexModels.fallback(accountEnv(provider).CODEX_HOME)) || undefined,
     // a reviewer helper can look and run things, but not change files
     ...(ctx.noEdits ? SANDBOX.readonly : SANDBOX[permission] || SANDBOX.edits),
   };

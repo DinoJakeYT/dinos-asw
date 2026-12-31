@@ -123,7 +123,7 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
     case 'tools/call': {
       if (!TOOLS.some(t => t.name === msg.params?.name)) return send({ id: msg.id, error: { code: -32602, message: `Unknown tool ${msg.params?.name}` } });
       const r = await call(msg.params.name, msg.params.arguments || {});
-      return send({ id: msg.id, result: { content: [{ type: 'text', text: r.text }], isError: !r.ok } });
+      return send({ id: msg.id, result: { content: [{ type: 'text', text: r.text }, ...(r.image ? [{ type: 'image', data: r.image.data, mimeType: r.image.mime }] : [])], isError: !r.ok } });
     }
     case 'ping':
       return send({ id: msg.id, result: {} });

@@ -11,6 +11,7 @@ import { shell } from 'electron';
 import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { settings, cleanEnv, DATA_DIR, APP_DIR } from '../lib/config.mjs';
 import { raylib, raylibBuildFlags } from '../lib/libs.mjs';
 import { appendMemory } from '../lib/memory.mjs';
@@ -1028,6 +1029,11 @@ export async function run(ctx) {
           ctx.updateItem(idx, { name: t.name, input: args });
           if (!(await t.approve(args))) throw new Error('The user did not allow this.');
           const r = await t.call(args);
+          if (r.image) {   // a desktop screenshot goes to the model with the next round
+            const file = path.join(os.tmpdir(), `dinos-asw-desktop-${process.pid}.jpg`);
+            fs.writeFileSync(file, Buffer.from(r.image.data, 'base64'));
+            pendingImages.splice(0, pendingImages.length, file);
+          }
           ctx.updateItem(idx, { status: r.ok ? 'done' : 'error', result: r.text.slice(0, 8000) });
           if (r.ok) turn.okChecks++;
           results.push(`<result of="tool" name="${t.name}">\n${clipOut(r.text)}\n</result>`);

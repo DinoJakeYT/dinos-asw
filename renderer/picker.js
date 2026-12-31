@@ -7,7 +7,11 @@ function modelsFor(provider) {
   switch (baseOf(provider)) {
     case 'sub': return CLAUDE_MODELS.map(([m, t]) => ({ value: `${provider}:${m}`, label: t }));
     case 'api': return CLAUDE_MODELS.slice(1).map(([m, t]) => ({ value: `api:${m}`, label: t }));
-    case 'chatgpt':
+    case 'chatgpt': {
+      const mine = state.conn.codexModels?.[provider] || [];
+      return [{ value: `${provider}:`, label: 'Default' }, ...mine.map(m => ({ value: `${provider}:${m.id}`, label: m.name })),
+        ...extra('chatgpt').filter(m => !mine.some(o => o.id === m)).map(m => ({ value: `${provider}:${m}`, label: m }))];
+    }
     case 'openai':
     case 'agy':
     case 'gemini':
@@ -64,8 +68,8 @@ function openPicker() {
       const ready = !notReadyReason(splitModel(t.lead).provider);
       const b = el(`<button class="pk-row team-row${team?.id === t.id ? ' sel' : ''}"${ready ? '' : ' disabled'}><span class="grow"></span><span class="tag"></span></button>`);
       b.querySelector('.grow').textContent = t.name;
-      b.querySelector('.tag').textContent = `${shortModel(t.lead)} + ${t.helpers.map(h => h.name).join(', ')}`;
-      b.title = `${shortModel(t.lead)} leads. Helpers: ${t.helpers.map(h => `${h.name} (${shortModel(h.model)})`).join(', ')}`;
+      b.querySelector('.tag').textContent = t.noLead ? t.helpers.map(h => h.name).join(', ') : `${shortModel(t.lead)} + ${t.helpers.map(h => h.name).join(', ')}`;
+      b.title = `${t.noLead ? 'No lead. Members' : `${shortModel(t.lead)} leads. Helpers`}: ${t.helpers.map(h => `${h.name} (${shortModel(h.model)})`).join(', ')}`;
       b.addEventListener('click', () => { closePopover(); setChatTeam(t); });
       list.appendChild(b);
     }

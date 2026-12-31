@@ -78,6 +78,7 @@ function renderAgents() {
   $('agentStop').disabled = !!node.stopping;
   $('agentStop').textContent = node.stopping ? 'Stopping…' : node.kind === 'task' ? 'Stop task' : 'Stop agent';
   $('agentOpen').hidden = !(node.kind === 'helper' ? node.items?.length : node.itemIndex >= 0);
+  $('agentPromote').hidden = node.kind !== 'agent' || agentBusy(node);
 }
 
 $('agentsBtn').addEventListener('click', () => {

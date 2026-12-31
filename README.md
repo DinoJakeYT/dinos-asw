@@ -10,6 +10,8 @@ Formerly Hatch. A Windows and Linux desktop app where AIs build things for you. 
 - **Local models that actually build things.** Ollama models get Dinos ASW's own simple tool system (create files, edit, run, read, preview), step-by-step guides for C++/3D/web/Python projects, build checks, loop detection and starter templates, so even small models finish real projects.
 - **Teams.** A lead AI plans and checks while helper AIs do the hands-on work, at the same time if you like. For example, Claude leads while a free local model writes and builds the code, which saves your Claude usage.
 - **Several accounts.** Add a second Claude or ChatGPT subscription in Settings > Accounts; each signs in separately, shows its own limits, and they can work side by side in a team.
+- **Agents.** Sub-agents that have done work (here, in Claude Code or in the Claude app) show up in the Agents tab. Save them, or make one your main AI with its memory intact. Pick several to make a team with no lead: call each by name, and they talk to each other when they need or want to. Every one keeps its own lasting memory file, so it survives a deleted chat or a cleared session.
+- **Raptor, desktop control and voice (Windows).** Opt-in, in its own area: the AI sees your screen and works your mouse and keyboard one checked step at a time, with approvals, pause and stop, and you can talk to it while it works. See [docs/DESKTOP.md](docs/DESKTOP.md).
 - **Plugins.** Connect Dinos ASW to other applications with small JavaScript plugins: see [docs/PLUGINS.md](docs/PLUGINS.md).
 - **Watch it work.** Chat bubbles, live cards for every file it writes and command it runs, screenshots of what it built, and a "working now" bar showing what each AI is doing.
 - **Music Studio.** Ask any AI, local models included, for a song. Watch the notes appear as it writes, play it and save it as a .wav. The Music tab keeps all your songs with a chat beside them; drag across a part you don't like, or pick an instrument, to have just that rebuilt.
@@ -18,6 +20,10 @@ Formerly Hatch. A Windows and Linux desktop app where AIs build things for you. 
 - **Desktop notifications** when an AI finishes or needs your approval.
 - **Agent map.** See team helpers, and Claude's sub-agents and background tasks, with what each is doing, how long it has run and what it used; stop one without stopping the rest.
 - **Undo.** Dinos ASW saves the project before every message, so one click puts the files back.
+- **Carry on at a limit.** When an AI runs out partway, the chat moves to another AI you're signed in to (your other account first) with a note of where things stood. It never switches to a paid API key; turn it off in Settings.
+- **AI playtester** (Windows). The AI runs the game it built in an invisible window, holds keys, clicks, looks at the result and fixes what it finds, while you keep using your PC. Games that read input with GetAsyncKeyState, Raw Input or DirectInput ignore it.
+- **Model face-off.** Give one request to up to four AIs, each in its own copy of the project. Play each version and keep the one you like (Undo works).
+- **Studio.** A page of its own (sidebar): pick an AI, see it, and talk to it about its **Profile** (each model's name, avatar and thinking animation) or its **Look** (messages, command cards, code, your pictures, the message box, a wallpaper, sounds and its Raptor pointer). Nothing changes until you say Use this. Approval prompts stay as they are.
 - **Play.** Run the program or page the AI just built from the top bar.
 - **Send messages while it works.** They reach the AI at its next step without stopping it.
 - **Use it from your phone.** Scan a QR code and your phone's browser shows your chats live. You can start chats, send messages, approve steps, stop and undo, through Tailscale or your own https address (a Cloudflare Tunnel, for example). Plain home Wi-Fi is a separate switch, off by default, because it is not encrypted.

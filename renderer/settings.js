@@ -601,11 +601,12 @@ function teamCard(t, list) {
   const card = el(`
     <div class="card-set team-card">
       <div class="line"><input type="text" class="team-name" spellcheck="false" placeholder="Team name"><button class="btn danger" data-a="del">Delete team</button></div>
-      <label class="field">Lead: plans, hands out tasks and checks the work<select class="team-lead">${modelOptions(t.lead, { lead: true })}</select></label>
-      <div class="field">Helpers: do the tasks the lead gives them</div>
+      <label class="check-line"><input type="checkbox" class="team-nolead"> No lead: everyone answers, each as its own AI. Call one by name, and they can talk to each other</label>
+      <label class="field team-leadbox">Lead: plans, hands out tasks and checks the work<select class="team-lead">${modelOptions(t.lead, { lead: true })}</select></label>
+      <div class="field">${t.noLead ? 'Members' : 'Helpers: do the tasks the lead gives them'}</div>
       <div class="helpers"></div>
       <p class="hint team-warn" hidden></p>
-      <div class="line"><button class="btn" data-a="add">Add helper</button></div>
+      <div class="line"><button class="btn" data-a="add">${t.noLead ? 'Add member' : 'Add helper'}</button><select class="team-sub" hidden><option value="">Add a sub-agent…</option></select></div>
       <label class="check-line"><input type="checkbox" class="team-par"> Helpers can work at the same time (a busy helper gets a copy, up to 3)</label>
     </div>`);
   const save = () => saveTeams(list);
@@ -613,18 +614,37 @@ function teamCard(t, list) {
   name.value = t.name;
   name.addEventListener('change', () => { t.name = name.value; save(); });
   card.querySelector('.team-lead').addEventListener('change', e => { t.lead = e.target.value; save(); });
+  const noLead = card.querySelector('.team-nolead');
+  noLead.checked = !!t.noLead;
+  noLead.addEventListener('change', () => { t.noLead = noLead.checked; save(); renderTeamsPane(); });
+  card.querySelector('.team-leadbox').hidden = !!t.noLead;
+  const sub = card.querySelector('.team-sub');
+  if (t.noLead) {
+    api.subagents().then(all => {
+      for (const a of all.slice(0, 100)) sub.add(new Option(`${a.title} (${a.type}${a.project ? `, ${a.project}` : ''})`, a.id));
+      sub.hidden = !all.length;
+    });
+    sub.addEventListener('change', () => {
+      const a = sub.selectedOptions[0];
+      if (!sub.value) return;
+      const name = a.text.replace(/ \([^()]*\)$/, '').replace(/["<>]/g, '').replace(/^(.{0,30})(?=\s|$)[\s\S]*$/, '$1');
+      t.helpers.push({ name, model: 'sub:', role: name, agent: sub.value });
+      save();
+      renderTeamsPane();
+    });
+  }
   const par = card.querySelector('.team-par');
   par.checked = t.parallel !== false;
   par.addEventListener('change', () => { t.parallel = par.checked; save(); });
   card.querySelector('[data-a="del"]').addEventListener('click', async () => {
-    const r = await confirmBox({ title: `Delete "${t.name}"?`, text: 'Chats using this team go back to using its lead on its own.', yes: 'Delete', danger: true });
+    const r = await confirmBox({ title: `Delete "${t.name}"?`, text: 'Chats using this team go back to a single AI.', yes: 'Delete', danger: true });
     if (!r.ok) return;
     list.splice(list.indexOf(t), 1);
     save();
     renderTeamsPane();
   });
   card.querySelector('[data-a="add"]').addEventListener('click', () => {
-    const reviewer = !t.helpers.some(h => h.name === 'Reviewer');
+    const reviewer = !t.noLead && !t.helpers.some(h => h.name === 'Reviewer');
     t.helpers.push(reviewer
       ? { name: 'Reviewer', model: t.lead, role: 'Reviews and tests the work, and reports problems', canEdit: false }
       : { name: `Helper ${t.helpers.length + 1}`, model: t.lead, role: '' });
@@ -786,11 +806,16 @@ function renderBehaviorPane() {
   }));
   $('showMeter').checked = state.settings.showUsageMeter !== false;
   $('notifyOn').checked = state.settings.notifications !== false;
+  $('carryOn').checked = state.settings.carryOn !== false;
 }
 
 $('notifyOn').addEventListener('change', () => {
   state.settings.notifications = $('notifyOn').checked;
   api.setSettings({ notifications: $('notifyOn').checked });
+});
+$('carryOn').addEventListener('change', () => {
+  state.settings.carryOn = $('carryOn').checked;
+  api.setSettings({ carryOn: $('carryOn').checked });
 });
 $('showMeter').addEventListener('change', () => {
   state.settings.showUsageMeter = $('showMeter').checked;

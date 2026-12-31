@@ -2,9 +2,9 @@
 // Gemini, OpenRouter, a custom endpoint or local Ollama models) and shows the AI's
 // work as it builds things in the chat's own project folder.
 import {
-  APP_DIR, CHATS_DIR, PROJECTS_DIR, ICON, NODE_EXE, PERMISSIONS,
+  APP_DIR, DATA_DIR, CHATS_DIR, PROJECTS_DIR, ICON, NODE_EXE, PERMISSIONS,
   settings, saveSettings, setKey, keyHint, parseModel, engineFor, migrateFromClaude2, PROVIDERS,
-  ACCOUNT_BASES, baseOf, accountDir, syncAccounts, WIN, which,
+  ACCOUNT_BASES, baseOf, accountDir, accountEnv, syncAccounts, WIN, which,
 } from './lib/config.mjs';
 import { app, BrowserWindow, ipcMain, shell, dialog, Menu, powerSaveBlocker, Notification, nativeTheme } from 'electron';
 import fs from 'node:fs';
@@ -22,10 +22,18 @@ import * as overnight from './lib/overnight.mjs';
 import * as teams from './lib/teams.mjs';
 import * as plugins from './lib/plugins.mjs';
 import * as agents from './lib/agents.mjs';
+import * as subagents from './lib/subagents.mjs';
+import * as desktopApp from './lib/desktop/app.mjs';
 import * as attach from './lib/attach.mjs';
 import { parseSong, songFiles, SONG_GUIDE } from './lib/song.mjs';
 import { installSinger, setSingerDir, sing, singerStatus, TERMS_URL } from './lib/singer.mjs';
 import * as checkpoints from './lib/checkpoints.mjs';
+import * as handoff from './lib/handoff.mjs';
+import * as playtest from './lib/playtest.mjs';
+import * as faceoff from './lib/faceoff.mjs';
+import * as looks from './lib/looks.mjs';
+import * as codexModels from './lib/codex-models.mjs';
+import os from 'node:os';
 import * as localModels from './lib/models.mjs';
 import * as updater from './lib/updater.mjs';
 import * as remote from './lib/remote.mjs';
@@ -90,6 +98,7 @@ function loadChat(id) {
 }
 
 function saveChat(chat, touch = true) {
+  if (chat.temp) return;   // a question the app asks an AI for itself: not a chat
   if (touch) chat.updatedAt = Date.now();
   const tmp = chatFile(chat.id) + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(chat));
@@ -102,12 +111,15 @@ function saveSoon(chat) {
   saveTimers.set(chat.id, setTimeout(() => { saveTimers.delete(chat.id); saveChat(chat); }, 1000));
 }
 
+// a chat that belongs to Raptor's area (ones that used desktop control before the area existed count too)
+const isRaptor = c => (c.desktop ??= c.items.some(i => i.type === 'tool' && /desktop_(screenshot|action)$/.test(i.name || '')));
+
 function listChats() {
   const out = [];
   for (const f of fs.readdirSync(CHATS_DIR)) {
     if (!f.endsWith('.json')) continue;
     const c = loadChat(f.slice(0, -5));
-    if (c) out.push({ id: c.id, title: c.title, updatedAt: c.updatedAt, running: runs.has(c.id), overnight: !!runs.get(c.id)?.overnight, groupId: c.groupId || null, hidden: !!c.hidden, model: c.model });
+    if (c) out.push({ id: c.id, title: c.title, updatedAt: c.updatedAt, running: runs.has(c.id), overnight: !!runs.get(c.id)?.overnight, groupId: c.groupId || null, hidden: !!c.hidden, model: c.model, desktop: isRaptor(c) });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -187,12 +199,13 @@ function resultText(content) {
 }
 
 // Earlier messages, for when a chat switches to an AI that hasn't seen it yet.
-function carryOver(chat) {
+function carryOver(chat, member) {
   const lines = [];
   let total = 0;
   for (let i = chat.items.length - 1; i >= 0 && total < 6000; i--) {
     const it = chat.items[i];
     if (it.type !== 'user' && it.type !== 'assistant') continue;
+    if (member && it.type === 'assistant' && it.agent !== member) continue;
     const said = it.text.length > 700 ? it.text.slice(0, 700) + '…' : it.text;
     const t = [said, attach.names(it.files)].filter(Boolean).join(' ');
     lines.unshift(`${it.type === 'user' ? 'User' : 'Assistant'}: ${t}`);
@@ -294,9 +307,10 @@ function noteTask(chat, m, { itemIndex, owner, stop }) {
 // session: a turn something else runs ({ abort, overnight?, helper? }): an overnight session or a
 // team helper doing a task for the lead. No user bubble, the caller owns the running state, and
 // errors are thrown back to it. userIdx: the user's message this turn answers, when it's already shown.
-async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } = {}) {
+async function runTurn(chat, text, session = null, { userIdx = -1, files = [], carried = null } = {}) {
   // a message a plugin sent runs read-only, whatever the chat allows
-  const fromPlugin = !session && chat.pluginText === text;
+  // (in a group chat, runGroup says so)
+  const fromPlugin = session ? !!session.fromPlugin : chat.pluginText === text;
   if (!session) delete chat.pluginText;
   const phoneTurn = !session && chat.phoneText === text;
   if (!session) delete chat.phoneText;
@@ -309,7 +323,9 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
   if (!session) plugins.emit('turn-start', { chatId: chat.id, title: chat.title, text });
   // helpers keep their own conversation per chat, apart from the lead's
   const key = helper ? `team:${helper.name}:${sessionKey(provider)}` : sessionKey(provider);
-  const history = helper || chat.sessions[key] ? '' : carryOver(chat);
+  // taking over from an AI that ran out: it needs the story so far even if it has a session of its own here
+  const history = !carried && (chat.sessions[key] || (helper && !helper.persona)) ? '' : carryOver(chat, helper?.name);
+  let limited = false;                              // this turn ended on a usage limit
   const label = helper ? { agent: helper.name, agentModel: helper.model } : team ? { agent: 'Lead', agentModel: team.lead } : null;
   const leads = team && !fromPlugin && !NO_HATCH_TOOLS.includes(engineName);   // helpers would run with the chat's own permissions   // Gemini can't be given the delegate tool
   const start = chat.items.length;
@@ -318,17 +334,21 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
   activityNow('Starting');
 
   const addItem = item => {
-    if (item.type === 'assistant' || item.type === 'tool') item.by = provider;
+    if (item.type === 'assistant' || item.type === 'tool') Object.assign(item, { by: provider, using: model });
     if (label && item.type !== 'user') Object.assign(item, label);
     const index = pushItem(chat, item);
+    tellBubble(index);
     if (session?.node && item.type !== 'user') {
       session.node.items.push(index);
       agentsChanged(chat);
     }
     return index;
   };
+  // Raptor's words also show in its bubble, over whatever the user has open
+  const tellBubble = index => { if (!helper && chat.desktop && chat.items[index]?.type === 'assistant') desktopApp.said(chat.id, chat.items[index].text); };
   const updateItem = (index, patch) => {
     Object.assign(chat.items[index], patch);
+    if (patch.text !== undefined) tellBubble(index);
     emit(chat.id, { kind: 'item-update', index, patch });
     saveSoon(chat);
   };
@@ -346,6 +366,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
   if (blocked) {
     addItem({ type: 'error', text: blocked });
     activityNow(null);
+    if (!session) faceoffReport(chat, start);
     saveChat(chat);
     return;
   }
@@ -359,7 +380,8 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
   await toolchain.ready;   // leads are told what this PC can build with
 
   // Undo: save the project as it is, before the AI touches it
-  if (!session) {
+  // (not when taking over: Undo should still go back to before the first AI began)
+  if (!session && !(carried && chat.items[userIdx]?.checkpoint)) {
     activityNow('Saving a checkpoint (for Undo)');
     const cp = await checkpoints.save(chat.id, chat.cwd, `Before: ${text}`).catch(() => null);
     if (cp) updateItem(userIdx, { checkpoint: cp });
@@ -379,13 +401,17 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     chat, provider, model,
     overnight: !!session?.overnight,
     helper: !!helper,
+    groupMember: !!helper?.persona,
+    ownMemory: !!(helper ? helper.agent : chat.agentId),
     noEdits: helper?.canEdit === false,   // a reviewer: may read, build and run, but not change files
     fromPlugin,
     // helpers work under the lead's run, so the phone's limit covers them too
     permission: fromPlugin ? 'readonly' : limit(PERMISSIONS.includes(chat.permission) ? chat.permission : settings.defaultPermission, runs.get(chat.id)?.noFull),
-    text: history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}${attached}` : `${aside}${text}${attached}`,
+    text: carried ? `${carried.from} was working on this and hit its usage limit. Carry on from where it stopped: look at the project folder to see what is already done, and don't redo it.\n\nEarlier in this chat:\n${history}\n\nThe request:\n${aside}${text}${attached}`
+      : history ? `Earlier in this chat (possibly with a different AI):\n${history}\n\nNew message from the user:\n${aside}${text}${attached}` : `${aside}${text}${attached}`,
     images: attach.pictures(files),   // for engines that can be handed pictures directly
-    instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + (leads ? teams.leadNote(team, engineName, background) : '')
+    instructions: memory.buildInstructions({ local: provider === 'local', engine: engineName }) + ((helper ? helper.persona : chat.persona) ? `\n\n${helper ? helper.persona : chat.persona}` : '')
+      + (!helper && chat.agentId ? `\n\n${subagents.memoryNote(chat.agentId, chat.title)}` : '') + (leads ? teams.leadNote(team, engineName, background) : '')
       + (canPropose ? skills.proposeNote(engineName) : '') + (readyModels.length ? teams.createTeamNote(readyModels) : '')
       + (provider === 'local' && engineName === 'local' ? '' : musicNote(chat, text)),
     // where the local engine keeps its conversation and plan
@@ -444,6 +470,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     findTool,
     appendText: (index, delta) => {
       chat.items[index].text += delta;
+      tellBubble(index);
       emit(chat.id, { kind: 'item-update', index, patch: { text: chat.items[index].text } });
       saveSoon(chat);
     },
@@ -489,6 +516,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     fail: (message, { replacesLastReply } = {}) => {
       reported = true;
       if (usage.noteError(provider, message)) send('usage:changed');
+      if (handoff.LIMIT_HIT.test(message || '')) limited = true;
       const last = chat.items.length - 1;
       if (chat.items[last]?.type === 'error' && chat.items[last].text === message) return;   // engines can report one failure twice
       if (replacesLastReply && chat.items[last]?.type === 'assistant' && chat.items[last].text.trim() === message.trim()) {
@@ -501,6 +529,27 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
 
   try {
     ctx.pluginTools = NO_HATCH_TOOLS.includes(engineName) ? [] : pluginTools(chat, ctx);
+    // the playtester: run a game from the project off the screen and play it (not for Raptor's chats)
+    if (WIN && !NO_HATCH_TOOLS.includes(engineName) && ctx.permission !== 'readonly' && !ctx.noEdits && !fromPlugin && !phoneTurn && !isRaptor(chat)) {
+      const may = () => ctx.permission === 'always' || ctx.permission === 'full';
+      ctx.pluginTools = [...ctx.pluginTools, ...playtest.tools({ chatId: chat.id, cwd: chat.cwd }).map(t => ({
+        ...t,
+        selfApproving: t.name !== 'playtest_start',   // once it is running, playing it needs no more asking
+        // starting a program is running code: asked about like any other command
+        approve: async args => t.name !== 'playtest_start' || may() || ctx.askPermission(t.name, args, `plugin-${crypto.randomUUID()}`, ctx.signal),
+      }))];
+    }
+    // desktop control: only the chat's own AI, only for messages from the person at the PC
+    const desk = desktopApp.forTurn({ chatId: chat.id, modelValue: chat.model, allowed: isRaptor(chat) && !helper && !fromPlugin && !phoneTurn && !session?.overnight && ctx.permission !== 'readonly' && !NO_HATCH_TOOLS.includes(engineName), signal: abort.signal });
+    if (desk.tools.length) {
+      ctx.pluginTools = [...ctx.pluginTools, ...desk.tools];
+      ctx.instructions += `\n\n${desk.note}`;
+    }
+    // Raptor works with the pointer, not by running commands, whether it is switched on or not
+    if (isRaptor(chat) && !helper) {
+      ctx.noShell = true;
+      if (!desk.tools.length) ctx.instructions += '\n\nThis is a Raptor chat and desktop control is off. Do not open or control programs with commands or scripts: ask the user to click "Turn on Raptor".';
+    }
     let result = await engine.run(ctx);
     // the lead finished its turn while helpers are still working: wait for them, then let it check their work
     while (ctx.team?.background && !abort.signal.aborted && jobsPending(chat)) {
@@ -518,7 +567,7 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     }
     return result;
   } catch (err) {
-    if (abort.signal.aborted) { if (!helper) addItem({ type: 'note', text: 'Stopped' }); }
+    if (abort.signal.aborted) { if (!helper && !chat.sendNow) addItem({ type: 'note', text: 'Stopped' }); }
     else if (session) throw err;
     else if (!reported) ctx.fail(String(err?.message || err));
   } finally {
@@ -533,6 +582,19 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     });
     activityNow(null);
     if (!session) {
+      await desktopApp.turnEnded(chat.id);   // nothing stays pressed between turns
+      await playtest.end(chat.id);
+      // out of usage: hand the same request to another of the user's AIs
+      let takeover = null;
+      if (limited && settings.carryOn !== false && !abort.signal.aborted && !fromPlugin && !team && !chat.faceoff) {   // a face-off compares the AIs that were picked
+        if (!loginCache.sub) await refreshLogins().catch(() => {});
+        const tried = [...(carried?.tried || []), provider];
+        const next = handoff.nextModel({
+          from: chat.model, tried, accounts: settings.accounts || [], blocked: usage.blockedNow(),
+          signedIn: Object.fromEntries(Object.entries(loginCache).map(([k, v]) => [k, !!v?.signedIn])),
+        });
+        if (next) takeover = { model: next, carried: { from: PROVIDERS[provider].label, tried } };
+      }
       agents.endTurn(chat);
       agentsChanged(chat);
       runs.delete(chat.id);
@@ -541,11 +603,22 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
       emit(chat.id, { kind: 'status', running: false });
       const reply = chat.items.slice(start).filter(i => i.type === 'assistant').map(i => i.text).join('\n\n');
       plugins.emit('turn-end', { chatId: chat.id, title: chat.title, reply });
+      if (chat.agentId && !abort.signal.aborted) subagents.logTurn(chat.agentId, chat.title, text, reply);
       if (!abort.signal.aborted && !chat.inbox?.length) {
         notify(chat, chat.items.slice(start).some(i => i.type === 'error') ? 'Something went wrong' : 'Finished', chat.title);
       }
+      delete chat.sendNow;
+      if (!takeover && !chat.inbox?.length) faceoffReport(chat, start);
+      if (takeover) {
+        chat.model = takeover.model;
+        pushItem(chat, { type: 'note', text: `${takeover.carried.from} hit its limit. Carrying on with ${PROVIDERS[parseModel(takeover.model).provider].label}.` });
+        emit(chat.id, { kind: 'model', model: takeover.model });
+        if (phoneTurn) chat.phoneText = text;
+        // anything waiting in the inbox reaches the new AI at its first step
+        setTimeout(() => runTurn(chat, text, null, { userIdx, files, carried: takeover.carried }), 0);
+      }
       // messages that arrived too late for this turn start the next one
-      if (chat.inbox?.length) {
+      else if (chat.inbox?.length) {
         const queued = chat.inbox.splice(0);
         for (const m of queued) patchItem(chat, m.idx, { queued: null });
         const later = queued.map(m => m.text).join('\n\n');
@@ -558,6 +631,113 @@ async function runTurn(chat, text, session = null, { userIdx = -1, files = [] } 
     if (!helper) memory.autoCompressMemory().then(r => { if (r) send('memory:changed'); }).catch(() => {});
   }
 }
+
+// ---------- model face-off ----------
+
+const FACEOFFS = path.join(DATA_DIR, 'faceoffs');
+
+// a contender finished: its card in the chat that started the face-off says so
+function faceoffReport(chat, start) {
+  if (!chat.faceoff) return;
+  const parent = loadChat(chat.faceoff.parent);
+  const item = parent?.items[chat.faceoff.index];
+  if (item?.type !== 'faceoff') return;
+  const mine = chat.items.slice(start);
+  const reply = mine.filter(i => i.type === 'assistant').map(i => i.text).join('\n').trim();
+  const error = mine.find(i => i.type === 'error')?.text;
+  let files = '';
+  try { files = faceoff.describe(faceoff.changes(JSON.parse(fs.readFileSync(path.join(FACEOFFS, item.id, 'base.json'), 'utf8')), chat.cwd)); } catch {}
+  // an AI's service often answers with JSON: show its message, not the wrapping
+  const said = /"message"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(error || '')?.[1] || error;
+  const summary = (reply ? reply.split(/\n\s*\n/).pop() : said || '').replace(/\s+/g, ' ').slice(0, 240);
+  const entries = item.entries.map(e => e.chatId === chat.id ? { ...e, status: error && !reply ? 'failed' : 'done', files, summary } : e);
+  patchItem(parent, chat.faceoff.index, { entries });
+}
+
+ipcMain.handle('faceoff:models', async () => (await phoneModels()).filter(m => !m.team));
+
+ipcMain.handle('faceoff:start', async (_e, { chatId, text, models, cwd, permission, attachments } = {}) => {
+  text = String(text || '').trim();
+  const ready = (await phoneModels()).filter(m => !m.team);
+  const picked = [...new Set(models || [])].map(v => ready.find(m => m.value === v)).filter(Boolean).slice(0, 4);
+  if (!text || picked.length < 2) return { error: 'Type what they should do and pick at least two AIs.' };
+  let chat = chatId && loadChat(chatId);
+  if (chat && runs.has(chat.id)) return { error: 'An AI is still working in this chat. Wait for it or stop it first.' };
+  if (!chat) {
+    const id = crypto.randomUUID(), title = makeTitle(text);
+    chat = {
+      id, title, createdAt: Date.now(), updatedAt: Date.now(), cwd: cwd || makeProjectDir(title, id),
+      model: picked[0].value, team: null, permission: permission || settings.defaultPermission,
+      sessions: {}, groupId: null, hidden: false, items: [],
+    };
+    chats.set(id, chat);
+  }
+  const fid = crypto.randomUUID().slice(0, 8);
+  const home = path.join(FACEOFFS, fid);
+  const history = carryOver(chat);
+  const names = new Set();
+  const entries = picked.map(m => {
+    let name = m.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ai';
+    while (names.has(name)) name += '-2';
+    names.add(name);
+    return { model: m.value, label: m.label, folder: name, status: 'working' };
+  });
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, 'base.json'), JSON.stringify(faceoff.manifest(chat.cwd)));
+    for (const e of entries) faceoff.copy(chat.cwd, path.join(home, e.folder));
+  } catch (err) {
+    fs.rmSync(home, { recursive: true, force: true });
+    return { error: err.message };
+  }
+  pushItem(chat, { type: 'user', text, model: chat.model });
+  const index = pushItem(chat, { type: 'faceoff', id: fid, entries, kept: null });
+  saveChat(chat);
+  if (!settings.groups.some(g => g.id === 'faceoffs')) {
+    settings.groups.push({ id: 'faceoffs', name: 'Face-offs', collapsed: false, hidden: false });
+    saveSettings();
+  }
+  for (const e of entries) {
+    const id = crypto.randomUUID();
+    const contender = {
+      id, title: `${e.label}: ${chat.title}`, createdAt: Date.now(), updatedAt: Date.now(), cwd: path.join(home, e.folder),
+      model: e.model, team: null, permission: permission || chat.permission || settings.defaultPermission,
+      sessions: {}, groupId: 'faceoffs', hidden: false, items: [], faceoff: { parent: chat.id, index },
+    };
+    chats.set(id, contender);
+    saveChat(contender);
+    e.chatId = id;
+    patchItem(chat, index, { entries });
+    const sent = await sendToChat({ chatId: id, text, attachments, note: history ? `Earlier in the conversation this continues:\n${history}` : '' });
+    if (sent.error) Object.assign(e, { status: 'failed', summary: sent.error });
+  }
+  patchItem(chat, index, { entries });
+  return { chatId: chat.id };
+});
+
+ipcMain.handle('faceoff:keep', async (_e, chatId, index, n) => {
+  const chat = loadChat(chatId);
+  const item = chat?.items[index];
+  const entry = item?.type === 'faceoff' && item.entries[n];
+  if (!entry || item.kept !== null) return { error: 'That version can\'t be kept any more.' };
+  if (runs.has(chatId) || item.entries.some(e => runs.has(e.chatId))) return { error: 'An AI is still working. Wait for all of them, or stop them first.' };
+  try {
+    const home = path.join(FACEOFFS, item.id);
+    const base = JSON.parse(fs.readFileSync(path.join(home, 'base.json'), 'utf8'));
+    const from = path.join(home, entry.folder);
+    if (!fs.existsSync(from)) throw new Error('That copy of the project is gone.');
+    // so "Undo changes since this" on the request puts the project back
+    const cp = await checkpoints.save(chat.id, chat.cwd, 'Before keeping a face-off version').catch(() => null);
+    if (cp && chat.items[index - 1]?.type === 'user') patchItem(chat, index - 1, { checkpoint: cp });
+    const done = faceoff.apply(base, from, chat.cwd);
+    patchItem(chat, index, { kept: n });
+    noteForAI(chat, `The user ran a face-off between AIs and kept ${entry.label}'s version (${faceoff.describe(done)}). The project now contains that work.`);
+    saveChat(chat);
+    return { ok: true };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
 
 // ---------- teams: helpers doing tasks for the lead ----------
 
@@ -772,8 +952,113 @@ ipcMain.handle('chat:get', (_e, id) => {
 
 ipcMain.handle('chat:send', (_e, args) => sendToChat(args));
 
+// ---------- IPC: saved and promoted sub-agents ----------
+
+ipcMain.handle('subagents:list', () => subagents.list());
+ipcMain.handle('subagents:save', (_e, ids) => { for (const id of ids) subagents.save(id); return subagents.list(); });
+ipcMain.handle('subagents:unsave', (_e, id) => { subagents.unsave(id); return subagents.list(); });
+ipcMain.handle('subagents:find', (_e, toolUseId) => subagents.idForToolUse(toolUseId));
+
+// A new chat whose main AI is that sub-agent, memory and all; several ids make one merged chat.
+// One id: a chat whose main AI is that sub-agent, memory and all. Several: a team with no lead, in Settings
+// like any other, and a chat using it.
+ipcMain.handle('subagents:promote', (_e, ids) => {
+  try {
+    if (ids.length > subagents.MAX_TEAM) throw new Error(`Put up to ${subagents.MAX_TEAM} in one team.`);
+    const all = ids.map(id => subagents.prepare(id, 'sub:'));
+    const id = crypto.randomUUID();
+    const title = ids.length > 1 ? `Team: ${all.map(a => a.title).join(', ')}`.slice(0, 60) : all[0].title;
+    const cwd = all.find(a => a.cwd)?.cwd || makeProjectDir(title, id);
+    const chat = {
+      id, title, createdAt: Date.now(), updatedAt: Date.now(),
+      cwd, model: 'sub:', team: null, permission: settings.defaultPermission,
+      sessions: {}, groupId: null, hidden: false, items: [],
+    };
+    chats.set(id, chat);
+    let team = null;
+    if (ids.length > 1) {
+      team = {
+        id: crypto.randomUUID(), name: `Agent team ${(settings.teams || []).filter(t => t.noLead).length + 1}`,
+        noLead: true, lead: 'sub:',
+        helpers: all.map((a, n) => ({ name: shortName(a.title) || `Agent ${n + 1}`, model: 'sub:', role: a.title, agent: ids[n] })),
+      };
+      team.helpers.forEach((h, n) => { if (team.helpers.findIndex(x => x.name === h.name) < n) h.name += ` ${n + 1}`; });
+      (settings.teams ||= []).push(team);
+      saveSettings();
+      chat.team = team.id;
+      syncMembers(chat, team);
+    } else {
+      chat.persona = all[0].persona;
+      chat.agentId = ids[0];
+      subagents.save(ids[0]);
+      chat.sessions.claude = subagents.writeSession(all[0].lines, cwd);
+      chat.items = all[0].items;
+    }
+    saveChat(chat);
+    return { chatId: id, team };
+  } catch (err) {
+    return { error: err.message };
+  }
+});
+
+// a task's title as a member's name: whole words, short enough to read
+const shortName = title => title.replace(/["<>]/g, '').trim().replace(/^(.{0,30})(?=\s|$)[\s\S]*$/, '$1') || title.slice(0, 30);
+
+// The chat's members follow the team as it is now.
+function syncMembers(chat, team) {
+  const before = chat.members || [];
+  const called = team.helpers.map(h => `@${shortestName(h.name, team.helpers.map(x => x.name))}`);
+  chat.members = team.helpers.map((h, n) => {
+    let member = before.find(m => m.name === h.name) || (h.agent && before.find(m => m.agent === h.agent));
+    // renamed in Settings: the same agent, under its new name
+    if (member && member.name !== h.name) {
+      const old = `team:${member.name}:claude`;
+      if (chat.sessions[old]) chat.sessions[`team:${h.name}:claude`] = chat.sessions[old];
+      delete chat.sessions[old];
+    }
+    member = member ? { ...member, name: h.name, agent: h.agent || null } : null;
+    if (!member) {
+      member = { name: h.name, agent: h.agent || null, own: '', clean: true };
+      if (h.agent) {
+        try {
+          const made = subagents.prepare(h.agent, h.model);
+          member.own = made.persona;
+          chat.sessions[`team:${h.name}:claude`] = subagents.writeSession(made.lines, chat.cwd);
+          for (const it of made.items) {
+            chat.items.push(it.type === 'user' ? { ...it, text: `[Task for ${h.name}]\n${it.text}` } : { ...it, agent: h.name, agentModel: h.model });
+          }
+        } catch (err) {
+          chat.items.push({ type: 'error', text: `${h.name} joined without its old conversation: ${err.message}` });
+        }
+      }
+      member.heard = chat.items.length;
+    }
+    let memory = '';
+    if (h.agent) {
+      try { subagents.save(h.agent); } catch {}   // keep the original before Claude clears it
+      memory = subagents.memoryNote(h.agent, h.name);
+      // a session Claude has cleared can't be resumed: it starts again from this chat and its memory
+      const key = `team:${h.name}:claude`;
+      if (chat.sessions[key] && !subagents.hasSession(chat.cwd, chat.sessions[key])) delete chat.sessions[key];
+      if (chat.sessions[key] && !member.clean) subagents.dropSubagentPrompt(chat.cwd, chat.sessions[key]);
+      member.clean = true;
+    }
+    const others = team.helpers.map((x, i) => `"${x.name}" (call them ${called[i]})`).filter((_, i) => i !== n);
+    return {
+      ...member, model: h.model, canEdit: h.canEdit,
+      persona: [
+        `Your name is "${h.name}" (the user and the others can call you ${called[n]}). You are in a group chat with the user and these other agents: ${others.join(', ') || 'nobody else yet'}. Nobody leads. Each has its own memory: answer as yourself and never speak for them. You are free to talk to each other whenever you need or want to (to ask, share, disagree or work something out together): write @ and their name in your reply (for example "@${shortestName(team.helpers[n ? 0 : team.helpers.length - 1].name, team.helpers.map(x => x.name))}, what did you find?") and they will answer. This needs no tool at all: Dinos ASW reads your reply and gives them a turn. Never say you cannot reach them. You may be working at the same time, so say which files you change and leave the others' files alone.`,
+        h.role && !h.agent && `Your role: ${h.role}`,
+        member.own,
+        memory,
+      ].filter(Boolean).join('\n\n'),
+    };
+  });
+  chat.parallel = team.parallel !== false;
+}
+
 // A message from the window or a phone: starts a turn (and a new chat when there's no chatId).
-async function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, note, attachments }) {
+async function sendToChat({ chatId, text, model, team, cwd, permission, fromPhone = false, music = false, desktop = false, note, attachments }) {
   let chat = chatId && loadChat(chatId);
   let files = [];
   if (!chat) {
@@ -801,6 +1086,7 @@ async function sendToChat({ chatId, text, model, team, cwd, permission, fromPhon
       return { error: err.message };
     }
   }
+  if (desktop && !chat.items.length) chat.desktop = true;   // started in Raptor's area
   if (music) chat.music = true;   // started or continued in the Music tab: it gets the song format
   // the AI is working: the message waits for its next step
   if (runs.has(chat.id)) {
@@ -813,11 +1099,147 @@ async function sendToChat({ chatId, text, model, team, cwd, permission, fromPhon
   if (permission) chat.permission = permission;
   if (fromPhone) chat.phoneText = text;
   if (note) noteForAI(chat, String(note).slice(0, 3000));   // details the chat doesn't need to show
-  runTurn(chat, text, null, { files });
+  if (chat.agentId && chat.sessions.claude && !subagents.hasSession(chat.cwd, chat.sessions.claude)) delete chat.sessions.claude;
+  if (chat.persona && !chat.clean && chat.sessions.claude) subagents.dropSubagentPrompt(chat.cwd, chat.sessions.claude);
+  if (chat.persona) chat.clean = true;
+  const group = teams.groupFor(chat);
+  if (group) {
+    const had = chat.items.length;
+    syncMembers(chat, group);
+    for (let i = had; i < chat.items.length; i++) emit(chat.id, { kind: 'item-add', item: chat.items[i], index: i });
+    runGroup(chat, text, files);
+  } else runTurn(chat, text, null, { files });
   return { chatId: chat.id, chat: { ...chat, running: true } };
 }
 
-ipcMain.handle('chat:stop', (_e, id) => { runs.get(id)?.abort.abort(); });
+// A team with no lead. Each member keeps its own session. A message goes to all of
+// them at once (or to those named with @1, @2…), and they can pull each other in the same way.
+const MAX_HANDOFFS = 8;   // turns they may give each other per message, so two can't chat for ever
+
+async function memberTurn(chat, member, message, { abort, fromPlugin, files }) {
+  // everything the others have said that this one hasn't been told yet
+  const others = chat.items.slice(member.heard ?? chat.groupStart ?? 0)
+    .filter(i => i.type === 'assistant' && i.agent && i.agent !== member.name)
+    .map(i => `${i.agent}: ${i.text.slice(0, 1500)}`).join('\n\n');
+  member.heard = chat.items.length;
+  const prompt = others ? `Others in this group chat said since you last heard:\n${others}\n\n${message}` : message;
+  // each can be stopped on its own from the agent map; stopping the chat stops them all
+  const own = new AbortController();
+  const stopAll = () => own.abort();
+  abort.signal.addEventListener('abort', stopAll);
+  const node = agents.add(chat, { id: `group-${crypto.randomUUID()}`, kind: 'helper', title: member.name, detail: member.model, items: [] }, stopAll);
+  agentsChanged(chat);
+  let failed = false;
+  try {
+    await runTurn(chat, prompt, { abort: own, fromPlugin, helper: member, node }, { files });
+  } catch (err) {
+    failed = true;
+    pushItem(chat, { type: 'error', text: String(err?.message || err), agent: member.name, agentModel: member.model });
+  } finally {
+    abort.signal.removeEventListener('abort', stopAll);
+    agents.set(chat, node.id, { status: own.signal.aborted ? 'stopped' : failed ? 'error' : 'done' });
+    agentsChanged(chat);
+  }
+  const reply = node.items.map(i => chat.items[i]).filter(i => i.type === 'assistant').map(i => i.text).join('\n');
+  if (member.agent) subagents.logTurn(member.agent, member.name, message.replace(/^The user says:\n/, ''), reply);
+  return reply;
+}
+
+// What a member can be called: its whole name, or any ending of it that no other member has
+// ("CrashSim trailer A": "trailer A", "A").
+function namesFor(name, all) {
+  const endings = n => n.toLowerCase().split(/\s+/).map((_, i, words) => words.slice(i).join(' '));
+  const others = new Set(all.filter(x => x !== name).flatMap(endings));
+  return endings(name).filter((e, i) => i === 0 || !others.has(e));
+}
+// the one to tell the agents about: short, but more than a single letter
+const shortestName = (name, all) => {
+  const good = namesFor(name, all).filter(n => n.length > 3).pop();
+  return good ? name.slice(name.length - good.length) : name;
+};
+
+// The members a message names (not the one writing): "@trailer A", "@A" or "@2" anywhere; the user can also
+// just start with the name ("Trailer A, …").
+function mentioned(chat, text, self) {
+  const all = chat.members.map(m => m.name);
+  const escape = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return chat.members.filter((m, i) => m !== self && [String(i + 1), ...namesFor(m.name, all)].some(name => {
+    if (new RegExp(`(^|[^\\w])@${escape(name)}(?![\\w])`, 'i').test(text)) return true;
+    if (self || /^\d+$/.test(name) || name.length < 4) return false;
+    const after = name.includes(' ') ? "(?![\\w'])" : '(?=\\s*[,:!?]|\\s*$)';
+    return new RegExp(`^\\s*(?:(?:hey|hi|hello|yo|ok|okay)[\\s,]+)?${escape(name)}${after}`, 'i').test(text);
+  }));
+}
+
+async function runGroup(chat, text, files, shown = false) {
+  const fromPlugin = chat.pluginText === text;
+  const fromPhone = chat.phoneText === text;
+  delete chat.pluginText;
+  delete chat.phoneText;
+  const abort = new AbortController();
+  runs.set(chat.id, { abort, noFull: fromPhone });
+  emit(chat.id, { kind: 'status', running: true });
+  const start = chat.items.length;
+  if (!shown) pushItem(chat, { type: 'user', text, model: chat.model, ...(files.length ? { files } : {}) });   // waiting ones already are
+  saveChat(chat);
+  plugins.emit('turn-start', { chatId: chat.id, title: chat.title, text });
+  // local models share one GPU, so with one in the team they take turns; otherwise they work at the same time
+  const together = chat.parallel !== false && chat.members.every(m => parseModel(m.model).provider !== 'local');
+  try {
+    const named = mentioned(chat, text);
+    let next = new Map((named.length ? named : chat.members).map(m => [m, `The user says:\n${text}`]));
+    let handoffs = 0;
+    while (next.size && !abort.signal.aborted) {
+      const asked = [];   // [who is asked, by whom]
+      const go = async ([member, message]) => {
+        const reply = await memberTurn(chat, member, message, { abort, fromPlugin, files });
+        for (const other of mentioned(chat, reply, member)) asked.push([other, member]);
+      };
+      if (together) await Promise.all([...next].map(go));
+      else for (const entry of next) { if (!abort.signal.aborted) await go(entry); }
+      next = new Map();
+      // something new from the user comes first
+      if (chat.inbox?.length) break;
+      for (const [to, from] of asked) {
+        if (!next.has(to) && handoffs++ < MAX_HANDOFFS) next.set(to, `${from.name} asked for you with @ (see above). Answer them.`);
+      }
+    }
+  } finally {
+    for (const [reqId, p] of pendingPerms) {
+      if (p.chatId === chat.id) { pendingPerms.delete(reqId); p.resolve(false); }
+    }
+    const now = chat.sendNow;
+    delete chat.sendNow;
+    if (abort.signal.aborted && !now) pushItem(chat, { type: 'note', text: 'Stopped' });
+    agents.endTurn(chat);
+    agentsChanged(chat);
+    runs.delete(chat.id);
+    clearActivity(chat.id);
+    saveChat(chat);
+    emit(chat.id, { kind: 'status', running: false });
+    const reply = chat.items.slice(start).filter(i => i.type === 'assistant').map(i => i.text).join('\n\n');
+    plugins.emit('turn-end', { chatId: chat.id, title: chat.title, reply });
+    // messages sent while they were working go round next
+    const queued = chat.inbox?.splice(0) || [];
+    for (const m of queued) patchItem(chat, m.idx, { queued: null });
+    if (queued.length && (now || !abort.signal.aborted)) runGroup(chat, queued.map(m => m.text).join('\n\n'), [], true);
+    else if (!abort.signal.aborted) notify(chat, 'Finished', chat.title);
+  }
+}
+
+// "Send now": don't wait for the AI's next step. Stop what it's doing; what's waiting starts the next turn
+// right away (the AI keeps its conversation, so it carries on knowing what it had done).
+function sendNow(id) {
+  const chat = loadChat(id), run = runs.get(id);
+  if (!chat?.inbox?.length || !run || run.overnight) return false;
+  chat.sendNow = true;
+  desktopApp.chatStopped(id);   // let go of the mouse and keyboard first
+  run.abort.abort();
+  return true;
+}
+ipcMain.handle('chat:sendNow', (_e, id) => sendNow(id));
+
+ipcMain.handle('chat:stop', (_e, id) => { desktopApp.chatStopped(id); runs.get(id)?.abort.abort(); });
 ipcMain.handle('agents:stop', (_e, chatId, id) => {
   const chat = loadChat(chatId);
   if (!chat || !agents.stop(chat, id)) return false;
@@ -839,6 +1261,7 @@ ipcMain.handle('chat:delete', async (_e, id, { trashFolder = false } = {}) => {
   chats.delete(id);
   fs.rmSync(chatFile(id), { force: true });
   checkpoints.forget(id);
+  if (chat?.faceoff && chat.cwd.startsWith(FACEOFFS + path.sep)) fs.rmSync(chat.cwd, { recursive: true, force: true });
   if (trashFolder && chat?.cwd) {
     const rel = path.relative(PROJECTS_DIR, chat.cwd);
     if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.existsSync(chat.cwd)) await shell.trashItem(chat.cwd);
@@ -1106,11 +1529,16 @@ async function refreshLogins() {
   await Promise.all(ids.map(async id => { loginCache[id] = await signin.status(id); }));
 }
 
+// each ChatGPT sign-in's own models
+const gptModels = () => Object.fromEntries(['chatgpt', ...(settings.accounts || []).filter(a => a.base === 'chatgpt').map(a => a.id)]
+  .map(id => [id, codexModels.list(accountEnv(id).CODEX_HOME)]));
+
 ipcMain.handle('connections:get', async (_e, { refresh = false } = {}) => {
   if (refresh || !loginCache.sub) await refreshLogins();
   return {
     logins: loginCache,
     accounts: settings.accounts || [],
+    codexModels: gptModels(),
     keys: Object.fromEntries(['anthropic', 'openai', 'gemini', 'openrouter', 'custom'].map(k => [k, keyHint(k)])),
     ollama: await ollamaModels(),
     nodeOk: !!NODE_EXE,
@@ -1176,11 +1604,16 @@ ipcMain.handle('openrouter:models', async () => {
 
 // ---------- IPC: settings, usage, memory ----------
 
-const EDITABLE = ['ollamaUrl', 'localEngine', 'localContext', 'localThinking', 'visionModel', 'custom', 'extraModels', 'favorites', 'defaultPermission', 'budgets', 'stopAtBudget', 'showUsageMeter', 'memory', 'teams', 'notifications'];
+const EDITABLE = ['ollamaUrl', 'localEngine', 'localContext', 'localThinking', 'visionModel', 'custom', 'extraModels', 'favorites', 'defaultPermission', 'budgets', 'stopAtBudget', 'showUsageMeter', 'memory', 'teams', 'notifications', 'carryOn'];
 
 ipcMain.handle('settings:get', () => {
   const out = Object.fromEntries(EDITABLE.map(k => [k, settings[k]]));
   out.groups = settings.groups;
+  // saved through looks:save, but the window needs them from the start (an older format is converted here)
+  out.looks = Object.fromEntries(Object.entries(settings.looks || {}).flatMap(([family, design]) => {
+    try { return [[family, looks.clean(design)]]; } catch { return []; }
+  }));
+  out.identities = settings.identities;
   out.paths = { projects: PROJECTS_DIR, ...memory.FILES };
   return out;
 });
@@ -1192,6 +1625,50 @@ ipcMain.handle('settings:set', (_e, patch) => {
 });
 
 ipcMain.handle('usage:get', (_e, opts) => usage.getUsage(opts));
+
+// ---------- looks: an AI designs its own messages ----------
+
+ipcMain.handle('looks:chat', async (_e, model, talk) => {
+  const ready = (await phoneModels()).some(m => !m.team && m.value === model);
+  if (!ready) return { error: 'That AI isn\'t signed in.' };
+  const id = `look-${crypto.randomUUID()}`;
+  const cwd = fs.mkdtempSync(path.join(app.getPath('temp'), 'asw-look-'));
+  const chat = { id, temp: true, title: 'Design a look', createdAt: Date.now(), cwd, model, team: null, permission: 'readonly', sessions: {}, items: [] };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 4 * 60e3);
+  try {
+    await runTurn(chat, looks.prompt(talk || {}), { abort });
+    const failed = chat.items.find(i => i.type === 'error');
+    if (failed) return { error: failed.text };
+    if (abort.signal.aborted) return { error: 'It took too long. Try again.' };
+    return looks.parse(chat.items.filter(i => i.type === 'assistant').map(i => i.text).join('\n'), talk?.current);
+  } catch (err) {
+    return { error: String(err?.message || err) };
+  } finally {
+    clearTimeout(timer);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    // Claude keeps a conversation for every folder it works in: drop the one for this throwaway folder
+    const projects = path.join(accountEnv(parseModel(model).provider).CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+    fs.rmSync(path.join(projects, cwd.replace(/[^a-zA-Z0-9]/g, '-')), { recursive: true, force: true });
+  }
+});
+
+// "Use this look": the style is the AI's (all its models); name, avatar and thinking are that model's
+// own, under "family/model". A null design removes the one named.
+ipcMain.handle('looks:save', (_e, key, design) => {
+  const done = () => { saveSettings(); desktopApp.lookChanged(); return { looks: settings.looks, identities: settings.identities }; };
+  if (!/^[a-z]+(\/.{0,200})?$/.test(key)) return done();
+  if (!design) {
+    const from = key.includes('/') ? 'identities' : 'looks';
+    const { [key]: _gone, ...rest } = settings[from];
+    settings[from] = rest;
+    return done();
+  }
+  const { identity, ...style } = looks.clean(design);
+  if (!key.includes('/')) settings.looks = { ...settings.looks, [key]: style };
+  else if (identity) settings.identities = { ...settings.identities, [key]: identity };
+  return done();
+});
 
 ipcMain.handle('memory:get', () => ({ instructions: memory.readFile('instructions'), memory: memory.readFile('memory'), files: memory.FILES }));
 ipcMain.handle('memory:set', (_e, kind, text) => memory.writeFile(kind, text));
@@ -1397,6 +1874,8 @@ function createWindow() {
     relaunchDisplayName: 'Dinos ASW',
   });
   win.once('ready-to-show', () => win.show());
+  // Raptor's badge and pointer are windows too: they mustn't keep the app running unseen after this one closes
+  win.on('closed', () => { win = null; desktopApp.stopEverything('Dinos ASW closed').catch(() => {}); });
   // closing the window would end overnight work, so check first
   win.on('close', e => {
     if (![...runs.values()].some(r => r.overnight)) return;
@@ -1425,7 +1904,7 @@ function createWindow() {
 }
 
 app.on('second-instance', () => {
-  if (!win) return;
+  if (!win || win.isDestroyed()) return app.isReady() ? createWindow() : undefined;
   if (win.isMinimized()) win.restore();
   win.focus();
 });
@@ -1440,11 +1919,12 @@ async function phoneModels() {
   const out = (settings.teams || []).map(t => ({ value: t.lead, team: t.id, label: `Team: ${t.name}` }));
   if (loginCache.sub?.signedIn) out.push(...CLAUDE_CHOICES.map(([m, l]) => ({ value: `sub:${m}`, label: `Claude ${l}` })));
   if (keyHint('anthropic')) out.push(...CLAUDE_CHOICES.slice(1).map(([m, l]) => ({ value: `api:${m}`, label: `Claude API ${l}` })));
-  if (loginCache.chatgpt?.signedIn) out.push({ value: 'chatgpt:', label: 'ChatGPT' });
+  const gpt = gptModels();
+  if (loginCache.chatgpt?.signedIn) out.push({ value: 'chatgpt:', label: 'ChatGPT' }, ...gpt.chatgpt.map(m => ({ value: `chatgpt:${m.id}`, label: `ChatGPT ${m.name}` })));
   for (const a of settings.accounts || []) {
     if (!loginCache[a.id]?.signedIn) continue;
     if (a.base === 'sub') out.push(...CLAUDE_CHOICES.map(([m, l]) => ({ value: `${a.id}:${m}`, label: `Claude (${a.name}) ${l}` })));
-    else out.push({ value: `${a.id}:`, label: `ChatGPT (${a.name})` });
+    else out.push({ value: `${a.id}:`, label: `ChatGPT (${a.name})` }, ...gpt[a.id].map(m => ({ value: `${a.id}:${m.id}`, label: `ChatGPT (${a.name}) ${m.name}` })));
   }
   if (keyHint('openai')) out.push({ value: 'openai:', label: 'OpenAI' });
   if (loginCache.agy?.signedIn) out.push({ value: 'agy:', label: 'Gemini (subscription)' });
@@ -1527,6 +2007,22 @@ ipcMain.handle('update:install', () => updater.install());
 
 app.whenReady().then(() => {
   createWindow();
+  desktopApp.init({
+    window: () => win,
+    sendToChat: args => sendToChat(args),
+    interrupt: id => sendNow(id),
+    stopChat: id => runs.get(id)?.abort.abort(),
+    isRunning: id => runs.has(id),
+    // Claude and the local engine take a new message at their next step; the others have to be restarted
+    steers: id => { const c = loadChat(id); return !!c && !teams.groupFor(c) && ['claude', 'local'].includes(engineFor(parseModel(c.model).provider)); },
+    emit: send,
+    look: modelValue => {
+      const { provider, model } = parseModel(modelValue);
+      const family = { sub: 'claude', api: 'claude', chatgpt: 'chatgpt', openai: 'chatgpt', agy: 'gemini', gemini: 'gemini' }[baseOf(provider)] || baseOf(provider);
+      const style = settings.looks?.[family];
+      return { pointer: style?.pointer || '', css: style?.raptorCss || '', name: settings.identities?.[`${family}/${model}`]?.name || '' };
+    },
+  });
   updater.start(status => send('update:status', status));
   remote.init(phoneApi, () => send('remote:changed'));
   usage.refreshAgyLimits().then(() => send('usage:changed'));
